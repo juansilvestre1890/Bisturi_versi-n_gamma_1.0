@@ -13,7 +13,7 @@ const PALETA = [0xff6b6b, 0x4ecdc4, 0xffd166, 0x9b5de5, 0x06d6a0, 0xf78c6b, 0x11
 const colorDe = i => PALETA[i % PALETA.length];
 
 // Propuesta automática de etiquetas por cara (malla soldada).
-export function proponer(m, topo, claves, { maxPiezas = 16 } = {}) {
+export function proponer(m, topo, claves, { maxPiezas = 16, minima = .004, fijo = null } = {}) {
   const nf = m.tri.length / 3, et = new Int32Array(nf).fill(-1);
   let n = 0;
   for (let s = 0; s < nf; s++) {
@@ -37,11 +37,14 @@ export function proponer(m, topo, claves, { maxPiezas = 16 } = {}) {
     // Vecinos por aristas compartidas.
     const vec = Array.from({ length: n }, () => new Map());
     for (let f = 0; f < nf; f++) for (let k = 0; k < 3; k++) { const g = topo.gemela[3 * f + k]; if (g < 0) continue; const F = (g / 3) | 0, a = et[f], b = et[F]; if (a !== b) vec[a].set(b, (vec[a].get(b) || 0) + 1); }
-    const vivos = [...Array(n).keys()].filter(i => A[i] > 0).sort((a, b) => A[a] - A[b]);
+    // zonas pequeñas marcadas como detalle de otro color (ojos, botones): no cuentan como «pequeñas»
+    // y, si sobran piezas, se unen las últimas
+    const prot = new Uint8Array(n); if (fijo) for (let f = 0; f < nf; f++) if (fijo[f]) prot[et[f]] = 1;
+    const vivos = [...Array(n).keys()].filter(i => A[i] > 0).sort((a, b) => (prot[a] ? 8 : 1) * A[a] - (prot[b] ? 8 : 1) * A[b]); // un detalle «vale» como una zona 8 veces mayor
     const destino = new Int32Array(n).map((_, i) => i);
     let quedan = vivos.length;
     for (const i of vivos) {
-      const pequena = A[i] < total * 0.004;
+      const pequena = A[i] < total * minima && !prot[i];
       if (!pequena && quedan <= maxPiezas) break;
       let mejor = -1, cuenta = 0; for (const [j, c] of vec[i]) if (c > cuenta && destino[j] === j) { mejor = j; cuenta = c; }
       if (mejor < 0) continue; // parte suelta sin vecinos: se queda como pieza
@@ -182,7 +185,7 @@ export function setupSeparacionInteligente(ctx) {
       <button type="button" class="si-agregar" title="Pinta sobre el modelo para agregar zonas al color elegido">Agregar</button>
       <button type="button" class="si-quitar" title="Pinta sobre el modelo para quitar zonas (vuelven a «Objeto 1»)">Quitar</button>
       <button type="button" class="si-nueva">+ Nueva pieza</button>
-      <label class="si-tam">Pincel <input type="range" min="0.5" max="15" step="0.5" value="4"></label>
+      <label class="si-tam" title="Tamaño del pincel en pantalla">Pincel <input type="range" min="4" max="150" step="1" value="30"></label>
     </div>`;
   caja.append(barra);
   ['pointerdown', 'pointerup', 'pointermove', 'wheel'].forEach(t => barra.addEventListener(t, e => e.stopPropagation()));
@@ -466,9 +469,10 @@ export function setupSeparacionInteligente(ctx) {
     }
     return cambiadas;
   }
+  const radioPincel = punto => { const px = Number(q('.si-tam input').value) || 30; return window.bisturiPincel?.radioMundo(punto, px) ?? estado.diag * px / 1000; };
   function pintar(e) {
     const g = golpe(e); if (!g || !estado.herr) return;
-    const radio = estado.diag * Number(q('.si-tam input').value) / 100;
+    const radio = radioPincel(g.punto);
     const quitar = estado.herr === 'quitar', L = estado.activa;
     window.bisturiPincel?.mostrar(e, g.punto, radio, g.normal, quitar);
     const cambiadas = quitar && L !== null ? pincelQuitar(estado.topo, estado.cent, estado.etiquetas, g.f, g.punto.toArray(), radio, L)
@@ -534,7 +538,7 @@ export function setupSeparacionInteligente(ctx) {
   const vistaPincel = e => {
     if (!estado || !pintando() || e.pointerType === 'touch' || e.buttons || trazo != null || e.target !== lienzo) return;
     const g = golpe(e);
-    if (g) window.bisturiPincel?.mostrar(e, g.punto, estado.diag * Number(q('.si-tam input').value) / 100, g.normal, estado.herr === 'quitar');
+    if (g) window.bisturiPincel?.mostrar(e, g.punto, radioPincel(g.punto), g.normal, estado.herr === 'quitar');
     else window.bisturiPincel?.ocultar();
   };
   lienzo.addEventListener('pointerleave', () => { if (trazo == null) window.bisturiPincel?.ocultar(); });
@@ -580,24 +584,141 @@ export function setupSeparacionInteligente(ctx) {
     elegir(L);
   }, { capture: true });
 
+  // ---------- colores de textura (sombras y brillos de la imagen) ----------
+  function suavizarClaves(claves, topo, pasadas = 4) {
+    const gem = topo.gemela, nf = claves.length;
+    for (let it = 0; it < pasadas; it++) {
+      let cambios = 0; const prev = claves.slice();
+      for (let f = 0; f < nf; f++) {
+        const v = [];
+        for (let k = 0; k < 3; k++) { const g = gem[3 * f + k]; if (g >= 0) v.push(prev[(g / 3) | 0]); }
+        if (v.length === 3 && v[0] !== prev[f] && (v[0] === v[1] || v[0] === v[2])) { claves[f] = v[0]; cambios++; }
+        else if (v.length === 3 && v[1] !== prev[f] && v[1] === v[2]) { claves[f] = v[1]; cambios++; }
+      }
+      if (!cambios) break;
+    }
+  }
+  function limpiarManchas(claves, topo, m, centros) {
+    const fijo = new Uint8Array(claves.length);
+    const gem = topo.gemela, nf = claves.length, P = m.pos, T = m.tri, area = new Float64Array(nf); let total = 0;
+    for (let f = 0; f < nf; f++) {
+      const a = 3 * T[3 * f], b = 3 * T[3 * f + 1], c = 3 * T[3 * f + 2];
+      const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+      area[f] = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2; total += area[f];
+    }
+    const reg = new Int32Array(nf).fill(-1), regiones = [];
+    for (let s = 0; s < nf; s++) {
+      if (reg[s] >= 0) continue;
+      const id = regiones.length, caras = [s]; reg[s] = id; let A = 0;
+      for (let i = 0; i < caras.length; i++) { const f = caras[i]; A += area[f]; for (let k = 0; k < 3; k++) { const g = gem[3 * f + k]; if (g < 0) continue; const F = (g / 3) | 0; if (reg[F] < 0 && claves[F] === claves[f]) { reg[F] = id; caras.push(F); } } }
+      regiones.push({ caras, A, clave: claves[s] });
+    }
+    const contraste = (a, b) => { const x = centros[a % 4096], y = centros[b % 4096]; return x && y ? Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) : 0; };
+    regiones.sort((a, b) => a.A - b.A);
+    for (const r of regiones) {
+      if (r.A >= total * .01) break;
+      const cuenta = new Map();
+      for (const f of r.caras) for (let k = 0; k < 3; k++) { const g = gem[3 * f + k]; if (g < 0) continue; const c = claves[(g / 3) | 0]; if (c !== claves[f]) cuenta.set(c, (cuenta.get(c) || 0) + 1); }
+      let d = null, n = 0; for (const [c, k] of cuenta) if (k > n) { n = k; d = c; }
+      if (d === null) continue;
+      if (r.A >= total * .001 && contraste(claves[r.caras[0]], d) >= 40) { for (const f of r.caras) fijo[f] = 1; continue; } // detalle de otro color: se queda
+      for (const f of r.caras) claves[f] = d;
+    }
+    return fijo;
+  }
+  // ---------- otras piezas: se ven tenues y se pueden tocar para cambiar de pieza ----------
+  const tenues = new Map(); // material -> {transparent, opacity, depthWrite}
+  function atenuar(target) {
+    quitarTenue();
+    for (const m of ctx.meshes) {
+      if (m === target || !m.visible) continue;
+      for (const mat of [].concat(m.material)) {
+        if (!mat || tenues.has(mat)) continue;
+        tenues.set(mat, { transparent: mat.transparent, opacity: mat.opacity, depthWrite: mat.depthWrite });
+        mat.transparent = true; mat.opacity = .5; mat.depthWrite = true; mat.needsUpdate = true;
+      }
+    }
+    window.bisturiRedibujar?.();
+  }
+  function quitarTenue() {
+    for (const [mat, v] of tenues) { Object.assign(mat, v); mat.needsUpdate = true; }
+    tenues.clear(); window.bisturiRedibujar?.();
+  }
+  let eligiendo = false, cambioPend = null, toqueOtra = null;
+  // la pieza visible tocada (si es otra y está por delante de la que se está separando)
+  function piezaTocada(e) {
+    const r = lienzo.getBoundingClientRect(); ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    const lista = ctx.meshes.filter(x => x.visible && !x.userData.bisturiAlignmentPin);
+    const h = ray.intersectObjects(lista, false)[0]; if (!h) return null;
+    if (estado) { const t = ray.intersectObject(estado.target, false)[0]; if (t && t.distance <= h.distance + 1e-6) return null; }
+    return h.object;
+  }
+  function cambiarA(m) {
+    eligiendo = false; cambioPend = null;
+    if (estado) salir();
+    ctx.seleccionar?.(m); iniciar();
+  }
+  caja.addEventListener('pointerdown', e => {
+    toqueOtra = (eligiendo || (estado && !ctx.enVista)) && e.target === lienzo && e.button === 0 && dedos.size <= 1 ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp } : null;
+  }, { capture: true });
+  caja.addEventListener('pointerup', e => {
+    const ini = toqueOtra; toqueOtra = null;
+    if (!ini || ini.id !== e.pointerId || e.timeStamp - ini.t > 350 || Math.hypot(e.clientX - ini.x, e.clientY - ini.y) > 8) return;
+    if (!eligiendo && (!estado || ctx.enVista)) return;
+    const m = piezaTocada(e); if (!m) return;
+    if (eligiendo) { cambiarA(m); return; }
+    if (estado.cambios && !(cambioPend && cambioPend.m === m && e.timeStamp - cambioPend.t < 2500)) {
+      cambioPend = { m, t: e.timeStamp };
+      status(`Toca otra vez «${m.name}» para separar esa pieza (se pierde lo que pintaste en esta).`); return;
+    }
+    cambiarA(m);
+  }, { capture: true });
+
   // ---------- ciclo ----------
   function iniciar() {
     if (estado) { salir(); return; }
     if ((ctx.ocupadoSinVista || ctx.busy)()) return status('Vuelve a la vista ensamblada para usar la Separación inteligente.');
+    if (eligiendo) { eligiendo = false; $('hInteligente')?.classList.remove('activo'); status('Separación inteligente cancelada.'); return; }
     const visibles = ctx.meshes.filter(x => x.visible && !x.userData.bisturiAlignmentPin);
-    const target = ctx.selected && ctx.meshes.includes(ctx.selected) ? ctx.selected : visibles.length === 1 ? visibles[0] : null;
-    if (!target) return status(ctx.meshes.length ? 'Selecciona la pieza que quieres separar.' : 'Abre un modelo para usar la Separación inteligente.');
+    const target = ctx.selected && ctx.meshes.includes(ctx.selected) && ctx.selected.visible ? ctx.selected : visibles.length === 1 ? visibles[0] : null;
+    if (!target) {
+      if (visibles.length > 1) { eligiendo = true; $('hInteligente')?.classList.add('activo'); return status('Separación inteligente: toca sobre el modelo la pieza que quieres separar.'); }
+      return status(ctx.meshes.length ? 'Selecciona la pieza que quieres separar.' : 'Abre un modelo para usar la Separación inteligente.');
+    }
     window.dispatchEvent(new CustomEvent('cajon-abierto', { detail: null }));
     target.updateWorldMatrix(true, false);
     const sopa = ctx.soupInFrame(target, target.matrixWorld), s = soldar(sopa, 1e-6), m = orientar(s.malla).malla, topo = topologia(m);
     const nT = sopa.length / 9, inv = new Int32Array(nT).fill(-1); s.origen.forEach((o, i) => { inv[o] = i; });
-    const claves0 = ctx.faceColorKeys(target.geometry), mats0 = ctx.faceMaterials(target.geometry);
+    const claves0 = ctx.faceColorKeys(target.geometry, target), mats0 = ctx.faceMaterials(target.geometry);
     const nf = m.tri.length / 3, claves = new Int32Array(nf), mat = new Int16Array(nf);
     for (let f = 0; f < nf; f++) { claves[f] = claves0[s.origen[f]]; mat[f] = mats0[s.origen[f]] ?? 0; }
-    const p = proponer(m, topo, claves);
+    // Las caras que dejó un corte (paredes del hueco de una cuña o del bisturí) no son parte del dibujo:
+    // toman el color de la pieza que las rodea, para que el corte no cambie la propuesta.
+    const listaMat = [].concat(target.material), esTapa = f => !!listaMat[mat[f]]?.userData?.bisturiTapa;
+    let pend = []; for (let f = 0; f < nf; f++) if (esTapa(f)) pend.push(f);
+    if (pend.length && pend.length < nf) {
+      const hecha = new Uint8Array(nf); for (let f = 0; f < nf; f++) hecha[f] = esTapa(f) ? 0 : 1;
+      while (pend.length) {
+        const sig = [], nuevas = [];
+        for (const f of pend) {
+          let k = null; for (let j = 0; j < 3 && k === null; j++) { const h = topo.gemela[3 * f + j]; if (h >= 0 && hecha[(h / 3) | 0]) k = claves[(h / 3) | 0]; }
+          if (k !== null) nuevas.push([f, k]); else sig.push(f);
+        }
+        if (!nuevas.length) break;
+        for (const [f, k] of nuevas) { claves[f] = k; hecha[f] = 1; }
+        pend = sig;
+      }
+    }
+    // Colores de una textura: se limpian las manchitas de luz y sombra (solo con textura; los colores
+    // pintados en el modelo se usan tal cual).
+    let fijo = null; const conTextura = !!claves0.centros;
+    if (conTextura) { suavizarClaves(claves, topo); fijo = limpiarManchas(claves, topo, m, claves0.centros); }
+    const p = proponer(m, topo, claves, conTextura ? { maxPiezas: 16, minima: .01, fijo } : {});
+    if (conTextura) suavizarClaves(p.etiquetas, topo, 20);
     const b = new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(m.pos, 3));
     estado = { version: 0, cachePartes: null, prof: new Map(), target, m, topo, cent: centroides(m), inv, mat, etiquetas: p.etiquetas, total: Math.max(p.total, 1), activa: p.total > 1 ? null : 0, diag: b.getSize(new THREE.Vector3()).length(), geo: target.geometry };
-    target.visible = false; ctx.onActivo?.(true);
+    target.visible = false; ctx.onActivo?.(true); atenuar(target);
     barra.querySelectorAll('button').forEach(x => x.disabled = false);
     crearVista(); aplicarModo(); pintarChips(); ctx.registrarVista(vistaSep);
     barra.hidden = false; $('hInteligente')?.classList.add('activo');
@@ -610,6 +731,7 @@ export function setupSeparacionInteligente(ctx) {
     const { vista, target } = estado;
     quitarMalla(vista); scene.remove(vista); vista.geometry.dispose(); vista.material.dispose();
     if (ctx.meshes.includes(target)) target.visible = true;
+    quitarTenue();
     estado = null; trazo = null; orbit.enabled = true; modoPintar(false); window.bisturiPincel?.ocultar();
     barra.hidden = true; barraProf.hidden = true; $('hInteligente')?.classList.remove('activo'); ctx.onActivo?.(false);
   }
@@ -638,4 +760,465 @@ export function setupSeparacionInteligente(ctx) {
   const api = { iniciar, salir, get activo() { return !!estado; }, get estado() { return estado; }, separarAhora: ejecutar };
   window.bisturiInteligente = api;
   return api;
+}
+
+// ===================== Colores de la textura =====================
+// Colores de la textura (imagen pegada sobre el modelo) para la Separación inteligente.
+// Los modelos hechos con IA o escaneados guardan el color en una imagen, no en el modelo:
+// aquí se mira el color de la imagen en cada cara y se agrupa en unos pocos colores principales
+// (piel, camisa, pantalón, zapatos, pelo…). La luz y las sombras pintadas en la imagen pesan menos
+// que el tono, para que una camisa en sombra siga siendo la misma camisa.
+
+const LADO = 1024; // la imagen se lee reducida: sobra para distinguir zonas de color
+const cache = new WeakMap();
+
+function pixeles(tex) {
+  const img = tex?.image; if (!img) return null;
+  if (cache.has(img)) return cache.get(img);
+  const w0 = img.width || img.videoWidth, h0 = img.height || img.videoHeight; if (!w0 || !h0) return null;
+  const k = Math.min(1, LADO / Math.max(w0, h0)), w = Math.max(1, Math.round(w0 * k)), h = Math.max(1, Math.round(h0 * k));
+  let datos = null;
+  try {
+    const c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
+    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, w, h);
+    datos = { d: g.getImageData(0, 0, w, h).data, w, h };
+  } catch (e) { console.warn('No se pudo leer la textura', e); }
+  cache.set(img, datos); return datos;
+}
+
+// sRGB (0..255) → Lab
+function lab(r, g, b) {
+  const f = c => { c /= 255; return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4; };
+  const R = f(r), G = f(g), B = f(b);
+  let x = (R * .4124 + G * .3576 + B * .1805) / .95047, y = R * .2126 + G * .7152 + B * .0722, z = (R * .0193 + G * .1192 + B * .9505) / 1.08883;
+  const t = v => v > .008856 ? Math.cbrt(v) : 7.787 * v + 16 / 116;
+  x = t(x); y = t(y); z = t(z);
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+}
+const PESO_L = .45; // la claridad cuenta menos que el tono (sombras pintadas)
+const dist2 = (a, b) => (PESO_L * (a[0] - b[0])) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+
+// Devuelve una clave de color por cara (Int32Array) o null si el modelo no tiene textura de color.
+const aSRGB = c => 255 * (c <= .0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - .055);
+const aLineal = c => (c /= 255) <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
+const frac = x => x - Math.floor(x);
+
+// Pasa el color de la textura a cada vértice (en espacio lineal, como lo espera Three.js).
+// Así el modelo conserva sus colores aunque después se simplifique y pierda la imagen.
+export function hornearTextura(geometry, material) {
+  const uv = geometry.getAttribute('uv'), mat = Array.isArray(material) ? material[0] : material, tex = mat?.map, px = pixeles(tex);
+  if (!uv || !px) return null;
+  const n = uv.count, col = new Float32Array(n * 3), k = mat.color ? [mat.color.r, mat.color.g, mat.color.b] : [1, 1, 1];
+  for (let i = 0; i < n; i++) {
+    let U = frac(uv.getX(i)), V = frac(uv.getY(i)); if (tex.flipY) V = 1 - V;
+    const x = Math.min(px.w - 1, (U * px.w) | 0), y = Math.min(px.h - 1, (V * px.h) | 0), o = 4 * (y * px.w + x);
+    col[3 * i] = aLineal(px.d[o]) * k[0]; col[3 * i + 1] = aLineal(px.d[o + 1]) * k[1]; col[3 * i + 2] = aLineal(px.d[o + 2]) * k[2];
+  }
+  return col;
+}
+
+// Devuelve una clave de color por cara (Int32Array) agrupando los colores de la textura o, si no hay,
+// los colores por vértice. null si el modelo no tiene ninguno de los dos.
+export function clavesTextura(geometry, material, mats) {
+  const uv = geometry.getAttribute('uv'), vc = geometry.getAttribute('color');
+  const lista = Array.isArray(material) ? material : [material];
+  const conImagen = !!uv && lista.some(m => m?.map?.image);
+  if (!conImagen && !vc) return null;
+  const idx = geometry.getIndex(), nf = mats.length, colores = new Float32Array(nf * 3), tiene = new Uint8Array(nf);
+  const v = (f, j) => idx ? idx.getX(3 * f + j) : 3 * f + j;
+  if (!conImagen) {
+    for (let f = 0; f < nf; f++) {
+      let R = 0, G = 0, B = 0; for (let j = 0; j < 3; j++) { const i = v(f, j); R += vc.getX(i); G += vc.getY(i); B += vc.getZ(i); }
+      colores.set(lab(aSRGB(R / 3), aSRGB(G / 3), aSRGB(B / 3)), 3 * f); tiene[f] = 1;
+    }
+  } else for (let f = 0; f < nf; f++) {
+    const mat = lista[mats[f]] ?? lista[0], tex = mat?.map, px = pixeles(tex);
+    if (!px) { const c = mat?.color; if (c) { const l = lab(c.r * 255, c.g * 255, c.b * 255); colores.set(l, 3 * f); tiene[f] = 1; } continue; }
+    const a = v(f, 0), b = v(f, 1), c = v(f, 2);
+    const u0 = uv.getX(a), v0 = uv.getY(a), u1 = uv.getX(b), v1 = uv.getY(b), u2 = uv.getX(c), v2 = uv.getY(c);
+    let R = 0, G = 0, B = 0;
+    // cuatro muestras: el centro y hacia cada vértice
+    for (const [wa, wb, wc] of [[1 / 3, 1 / 3, 1 / 3], [2 / 3, 1 / 6, 1 / 6], [1 / 6, 2 / 3, 1 / 6], [1 / 6, 1 / 6, 2 / 3]]) {
+      let U = frac(wa * u0 + wb * u1 + wc * u2), V = frac(wa * v0 + wb * v1 + wc * v2);
+      if (tex.flipY) V = 1 - V;
+      const x = Math.min(px.w - 1, (U * px.w) | 0), y = Math.min(px.h - 1, (V * px.h) | 0), o = 4 * (y * px.w + x);
+      R += px.d[o]; G += px.d[o + 1]; B += px.d[o + 2];
+    }
+    const k = mat.color ? [mat.color.r, mat.color.g, mat.color.b] : [1, 1, 1];
+    colores.set(lab(R / 4 * k[0], G / 4 * k[1], B / 4 * k[2]), 3 * f); tiene[f] = 1;
+  }
+  // k-medias sobre una muestra de caras
+  const muestra = []; const paso = Math.max(1, Math.floor(nf / 40000));
+  for (let f = 0; f < nf; f += paso) if (tiene[f]) muestra.push([colores[3 * f], colores[3 * f + 1], colores[3 * f + 2]]);
+  if (muestra.length < 10) return null;
+  const K = 10, centros = [muestra[0]];
+  while (centros.length < K) { // k-means++ determinista: el más alejado de los centros actuales
+    let mejor = null, dm = -1; for (let i = 0; i < muestra.length; i += 7) { let d = Infinity; for (const c of centros) d = Math.min(d, dist2(muestra[i], c)); if (d > dm) { dm = d; mejor = muestra[i]; } }
+    if (dm < 20) break; centros.push(mejor);
+  }
+  const asigna = p => { let m = 0, dm = Infinity; for (let i = 0; i < centros.length; i++) { const d = dist2(p, centros[i]); if (d < dm) { dm = d; m = i; } } return m; };
+  for (let it = 0; it < 12; it++) {
+    const s = centros.map(() => [0, 0, 0, 0]);
+    for (const p of muestra) { const c = asigna(p), t = s[c]; t[0] += p[0]; t[1] += p[1]; t[2] += p[2]; t[3]++; }
+    for (let i = 0; i < centros.length; i++) if (s[i][3]) centros[i] = [s[i][0] / s[i][3], s[i][1] / s[i][3], s[i][2] / s[i][3]];
+  }
+  // centros muy parecidos son el mismo color
+  const grupo = centros.map((_, i) => i);
+  for (let i = 0; i < centros.length; i++) for (let j = 0; j < i; j++) if (dist2(centros[i], centros[j]) < 14 * 14) { const gi = grupo[i]; for (let k = 0; k < grupo.length; k++) if (grupo[k] === gi) grupo[k] = grupo[j]; }
+  const claves = new Int32Array(nf), p = [0, 0, 0];
+  for (let f = 0; f < nf; f++) { if (!tiene[f]) { claves[f] = 99; continue; } p[0] = colores[3 * f]; p[1] = colores[3 * f + 1]; p[2] = colores[3 * f + 2]; claves[f] = grupo[asigna(p)]; }
+  claves.centros = centros.map((c, i) => centros[grupo[i]]); // color (Lab) de cada clave
+  return claves;
+}
+
+// ===================== Partes por la forma =====================
+// Partes por la forma (para modelos de un solo color, o dentro de cada color).
+// Idea: las partes de una figura se unen donde la superficie se pliega hacia dentro
+// (cuello, muñecas, cintura, tobillos, borde del pelo). Se mide ese pliegue a una escala
+// grande, para no confundirlo con arrugas de la ropa, y se usa como frontera entre partes.
+// Sin DOM ni Three.js: funciona en el navegador, en un Worker y en Node.
+//
+// m: { pos, tri } soldada; topo: topologia(m). Devuelve Int32Array con una etiqueta por cara.
+// detalle: 0 (pocas piezas grandes) … 1 (más piezas).
+
+export function segmentarForma(m, topo, { detalle = .8, escala = .012 } = {}) {
+  return partirForma(prepararForma(m, topo, escala), detalle);
+}
+
+// Parte cara (se hace una vez por modelo): mide los pliegues y arma las cuencas.
+export function prepararForma(m, topo, escala = .012) {
+  const P = m.pos, T = m.tri, nv = P.length / 3, nf = T.length / 3, gem = topo.gemela;
+  // vecinos de cada vértice (CSR)
+  const grado = new Int32Array(nv + 1);
+  for (let i = 0; i < T.length; i++) grado[T[i] + 1] += 2;
+  for (let v = 0; v < nv; v++) grado[v + 1] += grado[v];
+  const vec = new Int32Array(grado[nv]), lleno = grado.slice(0, nv);
+  for (let f = 0; f < nf; f++) for (let k = 0; k < 3; k++) {
+    const a = T[3 * f + k], b = T[3 * f + (k + 1) % 3];
+    vec[lleno[a]++] = b; vec[lleno[b]++] = a; // repetidos: no importa para promediar
+  }
+  // normales por vértice (ponderadas por área) y área por cara
+  const N = new Float32Array(nv * 3), area = new Float64Array(nf);
+  let minx = Infinity, miny = Infinity, minz = Infinity, maxx = -Infinity, maxy = -Infinity, maxz = -Infinity, sumaArista = 0;
+  for (let f = 0; f < nf; f++) {
+    const a = 3 * T[3 * f], b = 3 * T[3 * f + 1], c = 3 * T[3 * f + 2];
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    area[f] = Math.hypot(nx, ny, nz) / 2; sumaArista += Math.hypot(ux, uy, uz);
+    for (const o of [a, b, c]) { N[o] += nx; N[o + 1] += ny; N[o + 2] += nz; }
+  }
+  for (let v = 0; v < nv; v++) {
+    const o = 3 * v, l = Math.hypot(N[o], N[o + 1], N[o + 2]) || 1; N[o] /= l; N[o + 1] /= l; N[o + 2] /= l;
+    if (P[o] < minx) minx = P[o]; if (P[o] > maxx) maxx = P[o]; if (P[o + 1] < miny) miny = P[o + 1]; if (P[o + 1] > maxy) maxy = P[o + 1]; if (P[o + 2] < minz) minz = P[o + 2]; if (P[o + 2] > maxz) maxz = P[o + 2];
+  }
+  const diag = Math.hypot(maxx - minx, maxy - miny, maxz - minz) || 1, arista = sumaArista / nf;
+  // Suavizado por difusión: tras k pasadas, cada punto «ve» la forma a un radio ≈ arista·√k.
+  const radio = escala * diag;
+  const pasadas = Math.max(8, Math.min(220, Math.round((radio / arista) ** 2)));
+  let S = Float32Array.from(P), S2 = new Float32Array(P.length);
+  for (let it = 0; it < pasadas; it++) {
+    for (let v = 0; v < nv; v++) {
+      let x = 0, y = 0, z = 0; const i0 = grado[v], i1 = grado[v + 1], n = i1 - i0;
+      for (let i = i0; i < i1; i++) { const o = 3 * vec[i]; x += S[o]; y += S[o + 1]; z += S[o + 2]; }
+      const o = 3 * v; S2[o] = n ? x / n : S[o]; S2[o + 1] = n ? y / n : S[o + 1]; S2[o + 2] = n ? z / n : S[o + 2];
+    }
+    const t = S; S = S2; S2 = t;
+  }
+  // Pliegue hacia dentro: la superficie suavizada queda «por fuera» del punto.
+  const cv = new Float32Array(nv);
+  for (let v = 0; v < nv; v++) { const o = 3 * v; cv[v] = ((S[o] - P[o]) * N[o] + (S[o + 1] - P[o + 1]) * N[o + 1] + (S[o + 2] - P[o + 2]) * N[o + 2]) / radio; }
+  const cf = new Float32Array(nf);
+  for (let f = 0; f < nf; f++) cf[f] = (cv[T[3 * f]] + cv[T[3 * f + 1]] + cv[T[3 * f + 2]]) / 3;
+  // Altura = pliegue, suavizado un poco entre caras vecinas para quitar ruido.
+  let h = cf, h2 = new Float32Array(nf);
+  for (let it = 0; it < 3; it++) {
+    for (let f = 0; f < nf; f++) { let s = h[f], c = 1; for (let k = 0; k < 3; k++) { const g = gem[3 * f + k]; if (g >= 0) { s += h[(g / 3) | 0]; c++; } } h2[f] = s / c; }
+    const t = h; h = h2; h2 = t === cf ? new Float32Array(nf) : t;
+  }
+  // 1) Cuencas («watershed»): se inunda desde los puntos más convexos; donde se encuentran dos cuencas
+  //    queda una frontera. Da muchas regiones pequeñas.
+  const orden = new Uint32Array(nf); for (let f = 0; f < nf; f++) orden[f] = f;
+  orden.sort((x, y) => h[x] - h[y]);
+  const et = new Int32Array(nf).fill(-1); let n = 0;
+  for (const f of orden) {
+    let mejor = -1, hm = Infinity;
+    for (let k = 0; k < 3; k++) { const g = gem[3 * f + k]; if (g < 0) continue; const F = (g / 3) | 0; if (et[F] >= 0 && h[F] < hm) { hm = h[F]; mejor = et[F]; } }
+    et[f] = mejor >= 0 ? mejor : n++;
+  }
+  return { m, gem, area, h, et, n };
+}
+
+// Parte barata (se repite al mover «Detalle»): une regiones hasta dejar solo las fronteras claras.
+export function partirForma(prep, detalle = .8) {
+  const { m, gem, area, h, n } = prep, P = m.pos, T = m.tri, nf = T.length / 3, et = Int32Array.from(prep.et);
+  // 2) Grafo de regiones: área de cada una y, por cada par vecino, la «fuerza» de su frontera
+  //    (pliegue medio a lo largo de las aristas que comparten, pesado por longitud).
+  const A = new Float64Array(n); let total = 0; for (let f = 0; f < nf; f++) { A[et[f]] += area[f]; total += area[f]; }
+  const pares = new Map(); // clave a*n+b → [suma, longitud]
+  for (let f = 0; f < nf; f++) for (let k = 0; k < 3; k++) {
+    const g = gem[3 * f + k]; if (g < 0) continue; const F = (g / 3) | 0, a = et[f], b = et[F]; if (a >= b) continue;
+    const va = T[3 * f + k], vb = T[3 * f + (k + 1) % 3], L = Math.hypot(P[3 * va] - P[3 * vb], P[3 * va + 1] - P[3 * vb + 1], P[3 * va + 2] - P[3 * vb + 2]);
+    const key = a * n + b; let e = pares.get(key); if (!e) pares.set(key, e = [0, 0]);
+    e[0] += Math.max(h[f], h[F]) * L; e[1] += L;
+  }
+  const vecinos = Array.from({ length: n }, () => new Map());
+  for (const [key, e] of pares) { const a = Math.floor(key / n), b = key - a * n; vecinos[a].set(b, e); vecinos[b].set(a, e); }
+  // 3) Se unen primero las fronteras débiles (casi sin pliegue) y las regiones diminutas.
+  const muestra = []; for (let f = 0; f < nf; f += Math.max(1, (nf / 20000) | 0)) muestra.push(h[f]); muestra.sort((x, y) => x - y);
+  const fuerte = muestra[Math.floor(muestra.length * (.955 - .06 * detalle))]; // frontera que sí separa piezas
+  const minima = total * (.02 - .015 * detalle);                               // pieza más pequeña aceptada
+  const padre = new Int32Array(n).map((_, i) => i), raiz = i => { while (padre[i] !== i) i = padre[i]; return i; };
+  // montículo binario de [coste, a, b, versión]
+  const ver = new Int32Array(n), heap = [];
+  const push = x => { heap.push(x); let i = heap.length - 1; while (i) { const p = (i - 1) >> 1; if (heap[p][0] <= x[0]) break; heap[i] = heap[p]; i = p; } heap[i] = x; };
+  const pop = () => { const top = heap[0], x = heap.pop(); if (heap.length) { let i = 0; for (;;) { let c = 2 * i + 1; if (c >= heap.length) break; if (c + 1 < heap.length && heap[c + 1][0] < heap[c][0]) c++; if (heap[c][0] >= x[0]) break; heap[i] = heap[c]; i = c; } heap[i] = x; } return top; };
+  // coste de unir: primero las regiones diminutas, luego las fronteras más débiles
+  // Las piezas reales se unen por «cuellos»: fronteras cortas comparadas con el tamaño de la pieza.
+  // Una frontera larga (por ejemplo, una costura que parte el cuerpo en dos mitades) se considera débil.
+  const fuerzaDe = (a, b, e) => { const c = e[1] / Math.sqrt(Math.min(A[a], A[b])); return e[0] / e[1] / (1 + .3 * Math.max(0, c - 2)); };
+  const valor = (a, b, e) => fuerzaDe(a, b, e) - (Math.min(A[a], A[b]) < minima ? 10 : 0);
+  for (let a = 0; a < n; a++) for (const [b, e] of vecinos[a]) if (a < b) push([valor(a, b, e), a, b, 0, 0]);
+  let vivas = n;
+  while (heap.length) {
+    const [c, a, b, va, vb] = pop();
+    if (padre[a] !== a || padre[b] !== b || ver[a] !== va || ver[b] !== vb) continue;
+    const e = vecinos[a].get(b); if (!e) continue;
+    const fuerza = fuerzaDe(a, b, e), peq = Math.min(A[a], A[b]) < minima;
+    if (!peq && fuerza >= fuerte) continue; // frontera clara entre dos piezas grandes: se respeta
+    // unir b en a
+    padre[b] = a; A[a] += A[b]; vivas--; ver[a]++;
+    vecinos[a].delete(b);
+    for (const [x, ex] of vecinos[b]) {
+      if (x === a) continue;
+      vecinos[x].delete(b);
+      const ea = vecinos[a].get(x);
+      if (ea) { ea[0] += ex[0]; ea[1] += ex[1]; } else { const nuevo = [ex[0], ex[1]]; vecinos[a].set(x, nuevo); vecinos[x].set(a, nuevo); }
+    }
+    vecinos[b] = new Map();
+    for (const [x, ex] of vecinos[a]) push([valor(a, x, ex), a, x, ver[a], ver[x]]);
+  }
+  for (let f = 0; f < nf; f++) et[f] = raiz(et[f]);
+  return { etiquetas: et, area };
+}
+
+// ===================== Simplificador de mallas =====================
+// Simplificador de mallas (trabajador en segundo plano).
+// Une triángulos donde la forma casi no cambia (zonas lisas) y conserva los detalles.
+// Método de errores cuadráticos (Garland y Heckbert), en la versión rápida por umbrales
+// de «Fast Quadric Mesh Simplification» (S. Forstmann, licencia MIT).
+//
+// Mensaje de entrada: { id, pos: Float32Array (xyz por vértice), idx: Uint32Array|null, col: Float32Array|null,
+//                       objetivo: nº de triángulos deseado, tolerancia: error máx. relativo a la diagonal }
+// Respuesta:          { id, pos, idx, col, antes, despues } o { id, error }
+
+function soldarParaSimplificar(pos, idx, col) {
+  // Une vértices con la misma posición (las STL repiten cada vértice en cada cara).
+  const n = pos.length / 3; let minx = Infinity, miny = Infinity, minz = Infinity, maxx = -Infinity, maxy = -Infinity, maxz = -Infinity;
+  for (let i = 0; i < n; i++) { const x = pos[3 * i], y = pos[3 * i + 1], z = pos[3 * i + 2]; if (x < minx) minx = x; if (y < miny) miny = y; if (z < minz) minz = z; if (x > maxx) maxx = x; if (y > maxy) maxy = y; if (z > maxz) maxz = z; }
+  const diag = Math.hypot(maxx - minx, maxy - miny, maxz - minz) || 1, q = 1e6 / diag;
+  const mapa = new Map(), remap = new Int32Array(n); let m = 0;
+  const P = [], C = col ? [] : null;
+  for (let i = 0; i < n; i++) {
+    const k = Math.round((pos[3 * i] - minx) * q) + '_' + Math.round((pos[3 * i + 1] - miny) * q) + '_' + Math.round((pos[3 * i + 2] - minz) * q);
+    let j = mapa.get(k);
+    if (j === undefined) { j = m++; mapa.set(k, j); P.push(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]); if (C) C.push(col[3 * i], col[3 * i + 1], col[3 * i + 2]); }
+    remap[i] = j;
+  }
+  const nt = idx ? idx.length / 3 : n / 3, T = new Int32Array(nt * 3); let t = 0;
+  for (let f = 0; f < nt; f++) {
+    const a = remap[idx ? idx[3 * f] : 3 * f], b = remap[idx ? idx[3 * f + 1] : 3 * f + 1], c = remap[idx ? idx[3 * f + 2] : 3 * f + 2];
+    if (a === b || b === c || a === c) continue; // caras degeneradas
+    T[t++] = a; T[t++] = b; T[t++] = c;
+  }
+  return { P: new Float64Array(P), C: C && new Float32Array(C), T: T.subarray(0, t), diag, min: [minx, miny, minz] };
+}
+
+function simplificarMalla(P, T, objetivo, maxError) {
+  const nv = P.length / 3; let nt = T.length / 3;
+  const Q = new Float64Array(nv * 10), tstart = new Int32Array(nv), tcount = new Int32Array(nv), borde = new Uint8Array(nv);
+  let TV = T, TE = new Float64Array(nt * 4), TN = new Float64Array(nt * 3), Tdel = new Uint8Array(nt), Tsucio = new Uint8Array(nt);
+  let cap = nt * 3 + 1024, refT = new Int32Array(cap), refV = new Int8Array(cap), nref = 0;
+  const pushRef = (t, v) => {
+    if (nref >= cap) { cap = cap * 2; const a = new Int32Array(cap); a.set(refT); refT = a; const b = new Int8Array(cap); b.set(refV); refV = b; }
+    refT[nref] = t; refV[nref] = v; nref++;
+  };
+  const res = new Float64Array(3);
+  const det = (q, o, a11, a12, a13, a21, a22, a23, a31, a32, a33) =>
+    q[o + a11] * q[o + a22] * q[o + a33] + q[o + a13] * q[o + a21] * q[o + a32] + q[o + a12] * q[o + a23] * q[o + a31]
+    - q[o + a13] * q[o + a22] * q[o + a31] - q[o + a11] * q[o + a23] * q[o + a32] - q[o + a12] * q[o + a21] * q[o + a33];
+  const qs = new Float64Array(10);
+  const errV = (x, y, z) => qs[0] * x * x + 2 * qs[1] * x * y + 2 * qs[2] * x * z + 2 * qs[3] * x + qs[4] * y * y + 2 * qs[5] * y * z + 2 * qs[6] * y + qs[7] * z * z + 2 * qs[8] * z + qs[9];
+  // Error de unir los vértices a y b; deja en «res» la mejor posición del vértice resultante.
+  function calcError(a, b) {
+    for (let k = 0; k < 10; k++) qs[k] = Q[a * 10 + k] + Q[b * 10 + k];
+    const ambosBorde = borde[a] & borde[b], d = det(qs, 0, 0, 1, 2, 1, 4, 5, 2, 5, 7);
+    if (d !== 0 && !ambosBorde) {
+      res[0] = -1 / d * det(qs, 0, 1, 2, 3, 4, 5, 6, 5, 7, 8);
+      res[1] = 1 / d * det(qs, 0, 0, 2, 3, 1, 5, 6, 2, 7, 8);
+      res[2] = -1 / d * det(qs, 0, 0, 1, 3, 1, 4, 6, 2, 5, 8);
+      return errV(res[0], res[1], res[2]);
+    }
+    const ax = P[3 * a], ay = P[3 * a + 1], az = P[3 * a + 2], bx = P[3 * b], by = P[3 * b + 1], bz = P[3 * b + 2];
+    const mx = (ax + bx) / 2, my = (ay + by) / 2, mz = (az + bz) / 2;
+    const e1 = errV(ax, ay, az), e2 = errV(bx, by, bz), e3 = errV(mx, my, mz), e = Math.min(e1, e2, e3);
+    if (e === e1) { res[0] = ax; res[1] = ay; res[2] = az; } else if (e === e2) { res[0] = bx; res[1] = by; res[2] = bz; } else { res[0] = mx; res[1] = my; res[2] = mz; }
+    return e;
+  }
+  function errTri(t) {
+    let m = Infinity;
+    for (let j = 0; j < 3; j++) { const e = calcError(TV[3 * t + j], TV[3 * t + (j + 1) % 3]); TE[4 * t + j] = e; if (e < m) m = e; }
+    TE[4 * t + 3] = m;
+  }
+  function actualizarMalla(iter) {
+    if (iter > 0) { // quitar triángulos borrados
+      let d = 0;
+      for (let t = 0; t < nt; t++) if (!Tdel[t]) {
+        if (d !== t) { for (let k = 0; k < 3; k++) { TV[3 * d + k] = TV[3 * t + k]; TN[3 * d + k] = TN[3 * t + k]; } for (let k = 0; k < 4; k++) TE[4 * d + k] = TE[4 * t + k]; }
+        Tdel[d] = 0; Tsucio[d] = 0; d++;
+      }
+      nt = d;
+    }
+    if (iter === 0) {
+      for (let t = 0; t < nt; t++) {
+        const a = TV[3 * t], b = TV[3 * t + 1], c = TV[3 * t + 2];
+        const ux = P[3 * b] - P[3 * a], uy = P[3 * b + 1] - P[3 * a + 1], uz = P[3 * b + 2] - P[3 * a + 2];
+        const vx = P[3 * c] - P[3 * a], vy = P[3 * c + 1] - P[3 * a + 1], vz = P[3 * c + 2] - P[3 * a + 2];
+        let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+        TN[3 * t] = nx; TN[3 * t + 1] = ny; TN[3 * t + 2] = nz;
+        const dd = -(nx * P[3 * a] + ny * P[3 * a + 1] + nz * P[3 * a + 2]);
+        const m = [nx * nx, nx * ny, nx * nz, nx * dd, ny * ny, ny * nz, ny * dd, nz * nz, nz * dd, dd * dd];
+        for (let j = 0; j < 3; j++) { const o = TV[3 * t + j] * 10; for (let k = 0; k < 10; k++) Q[o + k] += m[k]; }
+      }
+      for (let t = 0; t < nt; t++) errTri(t);
+    }
+    // referencias vértice → triángulos
+    tcount.fill(0);
+    for (let i = 0; i < nt * 3; i++) tcount[TV[i]]++;
+    let s = 0; for (let v = 0; v < nv; v++) { tstart[v] = s; s += tcount[v]; tcount[v] = 0; }
+    if (cap < s) { cap = s + 1024; refT = new Int32Array(cap); refV = new Int8Array(cap); }
+    for (let t = 0; t < nt; t++) for (let j = 0; j < 3; j++) { const v = TV[3 * t + j], r = tstart[v] + tcount[v]++; refT[r] = t; refV[r] = j; }
+    nref = s;
+    if (iter === 0) { // vértices de borde (aristas con una sola cara): no se mueven fuera del borde
+      const cuenta = new Map();
+      for (let v = 0; v < nv; v++) {
+        cuenta.clear();
+        for (let k = 0; k < tcount[v]; k++) { const t = refT[tstart[v] + k]; for (let j = 0; j < 3; j++) { const id = TV[3 * t + j]; if (id !== v) cuenta.set(id, (cuenta.get(id) || 0) + 1); } }
+        for (const c of cuenta.values()) if (c === 1) { borde[v] = 1; break; }
+      }
+    }
+  }
+  let borr0 = new Uint8Array(64), borr1 = new Uint8Array(64);
+  // ¿Unir a→p voltea alguna cara vecina? (marca en «borr» las que desaparecen)
+  function volteado(px, py, pz, i0, i1, borr) {
+    for (let k = 0; k < tcount[i0]; k++) {
+      const t = refT[tstart[i0] + k]; if (Tdel[t]) continue;
+      const s = refV[tstart[i0] + k], id1 = TV[3 * t + (s + 1) % 3], id2 = TV[3 * t + (s + 2) % 3];
+      if (id1 === i1 || id2 === i1) { borr[k] = 1; continue; }
+      let ax = P[3 * id1] - px, ay = P[3 * id1 + 1] - py, az = P[3 * id1 + 2] - pz, l = Math.hypot(ax, ay, az) || 1; ax /= l; ay /= l; az /= l;
+      let bx = P[3 * id2] - px, by = P[3 * id2 + 1] - py, bz = P[3 * id2 + 2] - pz; l = Math.hypot(bx, by, bz) || 1; bx /= l; by /= l; bz /= l;
+      if (Math.abs(ax * bx + ay * by + az * bz) > 0.999) return true;
+      let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx; l = Math.hypot(nx, ny, nz) || 1;
+      borr[k] = 0;
+      if ((nx * TN[3 * t] + ny * TN[3 * t + 1] + nz * TN[3 * t + 2]) / l < 0.2) return true;
+    }
+    return false;
+  }
+  // Condición de enlace: los dos vértices deben compartir exactamente dos vecinos (o uno en un borde).
+  const sello = new Int32Array(nv); let marca = 0;
+  function enlaceValido(i0, i1) {
+    marca++;
+    for (let k = 0; k < tcount[i0]; k++) { const t = refT[tstart[i0] + k]; if (Tdel[t]) continue; for (let j = 0; j < 3; j++) sello[TV[3 * t + j]] = marca; }
+    let comunes = 0; marca++; const m1 = marca;
+    for (let k = 0; k < tcount[i1]; k++) {
+      const t = refT[tstart[i1] + k]; if (Tdel[t]) continue;
+      for (let j = 0; j < 3; j++) { const v = TV[3 * t + j]; if (v === i0 || v === i1) continue; if (sello[v] === m1 - 1) { comunes++; sello[v] = m1; } }
+    }
+    return comunes === (borde[i0] && borde[i1] ? 1 : 2);
+  }
+  let borrados = 0;
+  function actualizarTriangulos(i0, v, borr) {
+    const n = tcount[v], s0 = tstart[v];
+    for (let k = 0; k < n; k++) {
+      const t = refT[s0 + k], j = refV[s0 + k]; if (Tdel[t]) continue;
+      if (borr[k]) { Tdel[t] = 1; borrados++; continue; }
+      TV[3 * t + j] = i0; Tsucio[t] = 1; errTri(t); pushRef(t, j);
+    }
+  }
+  const total0 = nt;
+  let iter = 0, quietas = 0;
+  for (; iter < 100; iter++) {
+    if (total0 - borrados <= objetivo) break;
+    if (iter % 5 === 0) actualizarMalla(iter);
+    Tsucio.fill(0, 0, nt);
+    // el umbral sube en cada vuelta, pero nunca pasa del error permitido (más allá ya se notaría en la forma)
+    const umbral = Math.min(1e-9 * Math.pow(iter + 3, 7), maxError), antesVuelta = borrados;
+    for (let t = 0; t < nt; t++) {
+      if (TE[4 * t + 3] > umbral || Tdel[t] || Tsucio[t]) continue;
+      for (let j = 0; j < 3; j++) {
+        if (TE[4 * t + j] >= umbral) continue;
+        const i0 = TV[3 * t + j], i1 = TV[3 * t + (j + 1) % 3];
+        if (borde[i0] !== borde[i1]) continue;
+        if (!enlaceValido(i0, i1)) continue; // evitaría pliegues en «T» (aristas compartidas por más de dos caras)
+        calcError(i0, i1); const px = res[0], py = res[1], pz = res[2];
+        if (borr0.length < tcount[i0]) borr0 = new Uint8Array(tcount[i0] * 2);
+        if (borr1.length < tcount[i1]) borr1 = new Uint8Array(tcount[i1] * 2);
+        borr0.fill(0, 0, tcount[i0]); borr1.fill(0, 0, tcount[i1]);
+        if (volteado(px, py, pz, i0, i1, borr0) || volteado(px, py, pz, i1, i0, borr1)) continue;
+        P[3 * i0] = px; P[3 * i0 + 1] = py; P[3 * i0 + 2] = pz;
+        for (let k = 0; k < 10; k++) Q[i0 * 10 + k] += Q[i1 * 10 + k];
+        const ini = nref;
+        actualizarTriangulos(i0, i0, borr0); actualizarTriangulos(i0, i1, borr1);
+        const n = nref - ini;
+        if (n <= tcount[i0]) { refT.copyWithin(tstart[i0], ini, ini + n); refV.copyWithin(tstart[i0], ini, ini + n); }
+        else tstart[i0] = ini;
+        tcount[i0] = n;
+        break;
+      }
+      if (total0 - borrados <= objetivo) break;
+    }
+    if (umbral === maxError && borrados === antesVuelta && iter % 5 !== 4) { if (++quietas > 1) break; } else quietas = 0;
+    if (iter % 5 === 4) postMessage({ progreso: Math.min(.99, borrados / Math.max(1, total0 - objetivo)) });
+  }
+  // compactar
+  const usado = new Int32Array(nv).fill(-1); let m = 0, d = 0;
+  for (let t = 0; t < nt; t++) if (!Tdel[t]) { for (let k = 0; k < 3; k++) TV[3 * d + k] = TV[3 * t + k]; d++; }
+  nt = d;
+  for (let i = 0; i < nt * 3; i++) { const v = TV[i]; if (usado[v] < 0) usado[v] = m++; }
+  return { usado, m, TV: TV.subarray(0, nt * 3), nt };
+}
+
+function mensajeSimplificar(data) {
+  const { id, pos, idx, col, objetivo, tolerancia } = data;
+  try {
+    const s = soldarParaSimplificar(pos, idx, col);
+    // trabajar en una escala con diagonal 1 para que los umbrales sirvan para cualquier tamaño de modelo
+    const k = 1 / s.diag, P = s.P;
+    for (let i = 0; i < P.length; i += 3) { P[i] = (P[i] - s.min[0]) * k; P[i + 1] = (P[i + 1] - s.min[1]) * k; P[i + 2] = (P[i + 2] - s.min[2]) * k; }
+    const antes = (idx ? idx.length : pos.length) / 3;
+    const r = simplificarMalla(P, s.T, objetivo, tolerancia * tolerancia);
+    const out = new Float32Array(r.m * 3), outC = s.C ? new Float32Array(r.m * 3) : null;
+    for (let v = 0; v < r.usado.length; v++) { const u = r.usado[v]; if (u < 0) continue;
+      out[3 * u] = P[3 * v] / k + s.min[0]; out[3 * u + 1] = P[3 * v + 1] / k + s.min[1]; out[3 * u + 2] = P[3 * v + 2] / k + s.min[2];
+      if (outC) { outC[3 * u] = s.C[3 * v]; outC[3 * u + 1] = s.C[3 * v + 1]; outC[3 * u + 2] = s.C[3 * v + 2]; } }
+    const outI = new Uint32Array(r.nt * 3); for (let i = 0; i < outI.length; i++) outI[i] = r.usado[r.TV[i]];
+    const transfer = [out.buffer, outI.buffer]; if (outC) transfer.push(outC.buffer);
+    postMessage({ id, pos: out, idx: outI, col: outC, antes, despues: r.nt }, transfer);
+  } catch (e) { postMessage({ id, error: String(e && e.message || e) }); }
+}
+
+// ===================== Trabajador (Web Worker) =====================
+// Este mismo archivo se carga como trabajador para las tareas pesadas sin congelar la app:
+// partes por la forma («forma») y simplificación de mallas («simplificar», hoy desactivada).
+if (typeof WorkerGlobalScope !== 'undefined' && typeof self !== 'undefined' && self instanceof WorkerGlobalScope) {
+  let prep = null, clave = null;
+  self.onmessage = ({ data }) => {
+    if (data.tipo === 'simplificar') { mensajeSimplificar(data); return; }
+    const { id, detalle } = data;
+    try {
+      if (data.pos) { prep = prepararForma({ pos: data.pos, tri: data.tri }, { gemela: data.gemela }); clave = data.clave; }
+      if (!prep || data.clave !== clave) throw new Error('Falta el modelo');
+      const r = partirForma(prep, detalle);
+      postMessage({ id, etiquetas: r.etiquetas }, [r.etiquetas.buffer]);
+    } catch (e) { postMessage({ id, error: String(e && e.message || e) }); }
+  };
 }

@@ -386,3 +386,14 @@ body.con-mesa .mobile-dock,body.con-mesa .mobile-sheet-backdrop{display:none!imp
 .aviso-simp{align-items:center;flex-wrap:wrap}
 .aviso-simp>span{flex:1 1 220px}
 .aviso-simp .aviso-orig{flex:none;padding:7px 12px;border-radius:9px;border:1px solid #4aa8ff;background:#123a6b;color:#eaf4ff;font:600 13px system-ui,sans-serif;cursor:pointer}
+
+/* Revisar cortes (Separación inteligente) */
+.si-cortes.activo{background:#ffd23f;color:#1a1a1a;border-color:#ffd23f}
+.si-plano-acc{display:inline-flex;gap:6px;flex-wrap:wrap}
+
+/* Bisturí cuña */
+.ico-cuna{width:26px;height:26px;display:block;margin:auto;color:#eaf4ff}
+.bk-barra .bk-grupo{display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center}
+.bk-barra label{display:inline-flex;gap:6px;align-items:center;font-size:13px}
+.bk-barra label b{min-width:52px;font-weight:700}
+.bk-barra .bk-t.activo{background:#4aa8ff;color:#fff}

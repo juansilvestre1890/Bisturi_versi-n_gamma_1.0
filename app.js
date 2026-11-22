@@ -26,9 +26,9 @@ import {recoverBedLayout,assertBedLayoutRoundTrip} from './bed-project-roundtrip
 import {bedViewTransition,captureBedPlacementState} from './bed-view-switch.js';
 import {sliceMeshByWorldPlane} from './plane-cut.js';
 import {setupCortePlano} from './corte-plano.js?v=20261113m';
-import {setupSeparacionInteligente} from './separacion-inteligente.js?v=20261120c';
+import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261122l';
 import {setupBisturiMagnetico} from './bisturi-magnetico.js?v=20261117a';
-import {setupBisturiCurvo} from './bisturi-curvo.js?v=20261117g';
+import {setupBisturiCurvo,setupBisturiCuna} from './bisturi-curvo.js?v=20261122h';
 import {setupBisturi} from './bisturi-herramientas.js?v=20261120b';
 import {repararUnionesT} from './mesh-tjunction.js?v=20261108o';
 import {cruzaCuadrado,pegarFuera} from './plano-finito.js?v=20261108p';
@@ -292,12 +292,14 @@ document.addEventListener('change',e=>{if(surfaceSelector.busy()&&e.target.match
 document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&['z','y'].includes(e.key.toLowerCase())||e.key==='Escape')cancelSurfaceWork();},true);
 function cancelSurfaceWork(){surfaceSelector.cancel();if(surfaceDrag){try{renderer.domElement.releasePointerCapture(surfaceDrag.id)}catch(_){}surfaceDrag=null;orbit.enabled=true;}}
 function surfaceRaycast(e){accelerateSurfaceMeshes(meshes);ray.firstHitOnly=true;const rect=renderer.domElement.getBoundingClientRect();pointer.set((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1);ray.setFromCamera(pointer,camera);return ray.intersectObjects(meshes.filter(m=>m.visible),false)[0]}
+// El tamaño del pincel se da en píxeles de pantalla: igual de cómodo al alejarse o acercarse.
+const radioPincelSel=hit=>bisturiPincel.radioMundo(hit.point,Math.max(2,Number($('brushRadius').value)||30));
 function surfacePaint(e,knownHit=null){
  if(surfacePreview)clearSurfacePreview();const hit=knownHit||surfaceRaycast(e);if(!hit||!hit.object.isMesh)return;
- if(tool==='Pincel')bisturiPincel.mostrar(e,hit.point,Number($('brushRadius').value),normalMundo(hit),$('brushErase').checked);
+ if(tool==='Pincel')bisturiPincel.mostrar(e,hit.point,radioPincelSel(hit),normalMundo(hit),$('brushErase').checked);
  selected=hit.object;updateList();const direction=camera.getWorldPosition(new THREE.Vector3()).sub(hit.point).normalize();
  const kind=tool==='Pincel'?'brush':tool==='Varita'?'wand':'magnetic';
- surfaceSelector.paint(hit,{kind,radius:Number($('brushRadius').value),tolerance:Number($(kind==='wand'?'wandTolerance':'magneticColor').value)/100,angle:Number($('magneticAngle').value),reach:Number($('magneticReach').value),cameraDirection:direction.toArray(),erase:$('brushErase').checked},surfaceDrag.stroke);
+ surfaceSelector.paint(hit,{kind,radius:radioPincelSel(hit),tolerance:Number($(kind==='wand'?'wandTolerance':'magneticColor').value)/100,angle:Number($('magneticAngle').value),reach:Number($('magneticReach').value),cameraDirection:direction.toArray(),erase:$('brushErase').checked},surfaceDrag.stroke);
 }
 renderer.domElement.addEventListener('pointerdown',e=>{
  if(bedMode||!['Pincel','Varita','Magnético'].includes(tool)||!e.isPrimary)return;
@@ -316,7 +318,7 @@ renderer.domElement.addEventListener('pointerdown',e=>{
  orbit.enabled=false;renderer.domElement.setPointerCapture(e.pointerId);surfacePaint(e,hit);
 },true);
 // Pincel sin pulsar (ratón o lápiz cerca de la pantalla): se ve el área antes de marcar.
-renderer.domElement.addEventListener('pointermove',e=>{if(surfaceDrag||tool!=='Pincel'||bedMode||e.pointerType==='touch'||e.buttons)return;const hit=surfaceRaycast(e);if(hit&&!explode&&!xray)bisturiPincel.mostrar(e,hit.point,Number($('brushRadius').value),normalMundo(hit),$('brushErase').checked);else bisturiPincel.ocultar()});
+renderer.domElement.addEventListener('pointermove',e=>{if(surfaceDrag||tool!=='Pincel'||bedMode||e.pointerType==='touch'||e.buttons)return;const hit=surfaceRaycast(e);if(hit&&!explode&&!xray)bisturiPincel.mostrar(e,hit.point,radioPincelSel(hit),normalMundo(hit),$('brushErase').checked);else bisturiPincel.ocultar()});
 renderer.domElement.addEventListener('pointerleave',()=>{if(!surfaceDrag)bisturiPincel.ocultar()});
 renderer.domElement.addEventListener('pointermove',e=>{if(!surfaceDrag||surfaceDrag.id!==e.pointerId)return;e.preventDefault();e.stopImmediatePropagation();if(tool==='Pincel'&&Math.hypot(e.clientX-surfaceDrag.x,e.clientY-surfaceDrag.y)>5){surfaceDrag.x=e.clientX;surfaceDrag.y=e.clientY;surfacePaint(e)}},true);
 let ultimoToquePincel=null;
@@ -683,10 +685,11 @@ function download(data,name,mime){
 // Simplificación automática al abrir: los modelos muy pesados (escaneos, modelos hechos con IA) traen
 // muchos más triángulos de los que la impresora puede reproducir. Se unen triángulos donde la forma
 // casi no cambia, con un error máximo de media milésima del tamaño del modelo (menos de 0,1 mm en una figura de 15 cm).
-const SIMP_DESDE=300000,SIMP_TOLERANCIA=.0005,SIMP_MINIMO=80000;
+// Desactivada por ahora (a petición): SIMP_DESDE=Infinity. Para volver a activarla, poner 300000.
+const SIMP_DESDE=Infinity,SIMP_TOLERANCIA=.0005,SIMP_MINIMO=80000;
 let trabajadorSimp=null,simpId=0;
 function simplificarGeometria(geo,objetivo,alAvanzar){
- trabajadorSimp??=new Worker(new URL('./simplificador.js?v=20261120e',import.meta.url));
+ trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261122l',import.meta.url),{type:'module'});
  const id=++simpId,pos=geo.attributes.position,col=geo.attributes.color;
  const P=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){P[3*i]=pos.getX(i);P[3*i+1]=pos.getY(i);P[3*i+2]=pos.getZ(i)}
  let C=null;if(col){C=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){C[3*i]=col.getX(i);C[3*i+1]=col.getY(i);C[3*i+2]=col.getZ(i)}}
@@ -697,20 +700,26 @@ function simplificarGeometria(geo,objetivo,alAvanzar){
   const fallo=e=>{fin();trabajadorSimp=null;mal(e)};
   trabajadorSimp.addEventListener('message',oir);trabajadorSimp.addEventListener('error',fallo);
   const tr=[P.buffer];if(I)tr.push(I.buffer);if(C)tr.push(C.buffer);
-  trabajadorSimp.postMessage({id,pos:P,idx:I,col:C,objetivo,tolerancia:SIMP_TOLERANCIA},tr);
+  trabajadorSimp.postMessage({tipo:'simplificar',id,pos:P,idx:I,col:C,objetivo,tolerancia:SIMP_TOLERANCIA},tr);
  });
 }
 async function simplificarAuto(object){
  const lista=[];let total=0;
  object.traverse(o=>{if(!o.isMesh||!o.geometry?.attributes?.position)return;const g=o.geometry,n=(g.index?g.index.count:g.attributes.position.count)/3;total+=n;
   const mats=Array.isArray(o.material)?o.material:[o.material];
-  // se dejan como están: piezas con texturas (perderían su imagen), con varios materiales o animadas
-  const apta=!o.isSkinnedMesh&&!g.morphAttributes?.position&&!(g.groups?.length>1)&&!mats.some(m=>m?.map)&&n>2000;
+  // se dejan como están: piezas con varios materiales o animadas. Las que traen una imagen de color
+  // (textura) se pasan a color por vértice antes de simplificar, para no perder sus colores.
+  const conImagen=mats.length===1&&!!mats[0]?.map?.image&&!!g.getAttribute('uv');
+  const apta=!o.isSkinnedMesh&&!g.morphAttributes?.position&&!(g.groups?.length>1)&&(conImagen||!mats.some(m=>m?.map))&&n>2000;
   if(apta)lista.push({o,n})});
  if(total<SIMP_DESDE||!lista.length)return null;
- const antes=total,t0=performance.now();let hechos=0,despues=total;
+ const antes=total,t0=performance.now();let hechos=0,despues=total,horneadas=0;
  for(const {o,n} of lista){
   try{
+   const mat0=Array.isArray(o.material)?o.material[0]:o.material;
+   if(mat0?.map&&!o.geometry.getAttribute('color')){const col=hornearTextura(o.geometry,mat0);if(col){
+    o.geometry.setAttribute('color',new THREE.BufferAttribute(col,3));
+    o.material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.7,metalness:0,side:mat0.side??THREE.FrontSide,name:mat0.name});horneadas++;}}
    const r=await simplificarGeometria(o.geometry,Math.max(2000,Math.round(SIMP_MINIMO*n/total)),f=>status(`Optimizando el modelo para que la app vaya rápida… ${Math.round((hechos+f)/lista.length*100)} %`));
    if(r.despues>=n*.95){hechos++;continue}
    let g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(r.pos,3));if(r.col)g.setAttribute('color',new THREE.BufferAttribute(r.col,3));g.setIndex(new THREE.BufferAttribute(r.idx,1));
@@ -719,14 +728,14 @@ async function simplificarAuto(object){
   }catch(e){console.warn('No se pudo simplificar',o.name,e)}
   hechos++;
  }
- if(despues>=antes*.95)return null;
- return {antes,despues,ms:performance.now()-t0};
+ if(despues>=antes*.95&&!horneadas)return null;
+ return {antes,despues,ms:performance.now()-t0,horneadas};
 }
-function avisoSimplificado({antes,despues},files){
+function avisoSimplificado({antes,despues,horneadas},files){
  document.querySelector('.aviso-simp')?.remove();
  const fmt=n=>Math.round(n).toLocaleString('es');
  const a=document.createElement('div');a.className='aviso aviso-simp';a.setAttribute('role','status');
- a.innerHTML=`<span>Modelo optimizado: <b>${fmt(antes)}</b> → <b>${fmt(despues)}</b> triángulos, sin cambios visibles al imprimir.</span><button type="button" class="aviso-orig">Usar original</button><button type="button" class="aviso-cerrar" aria-label="Cerrar aviso">×</button>`;
+ a.innerHTML=`<span>Modelo optimizado: <b>${fmt(antes)}</b> → <b>${fmt(despues)}</b> triángulos, sin cambios visibles al imprimir.${horneadas?' Los colores de su imagen quedaron pintados en el modelo.':''}</span><button type="button" class="aviso-orig">Usar original</button><button type="button" class="aviso-cerrar" aria-label="Cerrar aviso">×</button>`;
  a.querySelector('.aviso-cerrar').onclick=()=>a.remove();
  a.querySelector('.aviso-orig').onclick=()=>{a.remove();status('Abriendo el modelo original, sin optimizar…');loadFile(files,{original:true})};
  $('escenaVista').append(a);setTimeout(()=>a.remove(),15000);
@@ -834,6 +843,9 @@ window.bisturiPincel=(()=>{
       if(normal)disco.quaternion.setFromUnitVectors(Z,normal.clone().normalize());else disco.quaternion.copy(camera.quaternion);
       disco.visible=true;window.bisturiRedibujar?.();
     },
+    pxPorUnidad,
+    // radio en el mundo de un pincel de «px» píxeles en ese punto de la pantalla
+    radioMundo:(punto,px)=>px/pxPorUnidad(punto),
     ocultar(ms=0){clearTimeout(espera);espera=setTimeout(()=>{anillo.hidden=true;disco.visible=false;window.bisturiRedibujar?.()},ms)}
   };
 })();
@@ -1718,7 +1730,7 @@ async function encastreCurvo(pair,c){
   const prisma=(r,largo,o,n,inicio)=>{ // cilindro o caja a lo largo de n, desde o+n·inicio, con «largo» mm
     const g=c.shape==='rectangular'?new THREE.BoxGeometry(2*r*Number($('rectWidth').value)/Math.hypot(Number($('rectWidth').value),Number($('rectHeight').value)),largo,2*r*Number($('rectHeight').value)/Math.hypot(Number($('rectWidth').value),Number($('rectHeight').value))):new THREE.CylinderGeometry(r,r,largo,40,1);
     g.translate(0,inicio+largo/2,0);g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),n));g.translate(o.x,o.y,o.z);return g};
-  const capMat=new THREE.MeshStandardMaterial({color:0xd5c2a5,roughness:.8,side:THREE.DoubleSide});
+  const capMat=new THREE.MeshStandardMaterial({color:0xd5c2a5,roughness:.8,side:THREE.DoubleSide});capMat.userData.bisturiTapa=true;
   // Para la operación booleana la malla va soldada (vértices compartidos): así sale cerrada.
   const soldada=src=>{const p=src.attributes.position,ix=src.index,n=ix?ix.count:p.count,mapa=new Map(),pos=[],idx=new Uint32Array(n);
     for(let i=0;i<n;i++){const v=ix?ix.getX(i):i,x=p.getX(v),y=p.getY(v),z=p.getZ(v),k=x+','+y+','+z;let j=mapa.get(k);if(j===undefined){j=pos.length/3;mapa.set(k,j);pos.push(x,y,z)}idx[i]=j}
@@ -2602,7 +2614,7 @@ async function cutFreeShape(target,cortadores,pull){
     const o=new THREE.BufferGeometry();o.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));o.setIndex(new THREE.BufferAttribute(idx,1));for(const gr of src.groups)o.addGroup(gr.start,gr.count,gr.materialIndex);return o};
   const gs=soldar(g);g.dispose();
   const mats=(Array.isArray(target.material)?target.material:[target.material]).map(x=>x.clone());
-  const capMat=new THREE.MeshStandardMaterial({color:0xd5c2a5,roughness:.8,side:THREE.DoubleSide});
+  const capMat=new THREE.MeshStandardMaterial({color:0xd5c2a5,roughness:.8,side:THREE.DoubleSide});capMat.userData.bisturiTapa=true;
   // Repaso final con la reparación automática (cierra las grietas que deja la operación booleana).
   // Repaso: se cosen las grietas del booleano y se cierran agujeros. En mallas grandes solo se
   // repara la zona del corte (el resto no cambia), así no hay que procesar millones de triángulos.
@@ -2673,7 +2685,8 @@ async function cutFreeShape(target,cortadores,pull){
 }
 
 // ---- Bisturí libre automático: detectar la parte rodeada (cuerpo aparte, color o surco) ----
-function faceColorKeys(geometry){
+function faceColorKeys(geometry,mesh=null){
+  if(mesh){const mats=faceMaterials(geometry),t=clavesTextura(geometry,mesh.material,mats);if(t){const k=new Int32Array(mats.length);for(let f=0;f<k.length;f++)k[f]=mats[f]*4096+t[f];k.centros=t.centros;return k}}
   const mats=faceMaterials(geometry),c=geometry.getAttribute('color'),idx=geometry.getIndex(),nf=mats.length,keys=new Int32Array(nf);
   for(let f=0;f<nf;f++){let k=0;if(c){let r=0,g=0,b=0;for(let j=0;j<3;j++){const v=idx?idx.getX(3*f+j):3*f+j;r+=c.getX(v);g+=c.getY(v);b+=c.getZ(v);}k=(Math.min(15,Math.round(r/3*15))<<8)|(Math.min(15,Math.round(g/3*15))<<4)|Math.min(15,Math.round(b/3*15));}keys[f]=mats[f]*4096+k;}
   return keys;
@@ -2845,8 +2858,8 @@ setupBisturi({THREE,scene,camera,renderer,orbit,root,status,detectFreeZone,apply
   busy:()=>bedMode||explode||xray,cutWithPlanes,cutFreeShape,vistaPorCorte,registrarVista:v=>{if(vistaHerr===v)return;if(vistaActiva)cerrarVista(false);vistaHerr=v;avisarVista(false)},soltarVista:v=>{if(vistaHerr!==v)return;if(vistaActiva)cerrarVista(false);vistaHerr=null;avisarVista(false)},cerrarVista,abrirVista,rehacerVista,get enVista(){return !!vistaActiva},
   raycastTargets:()=>meshes.filter(m=>m.visible)});
 setupCortePlano({THREE,scene,camera,renderer,orbit,TransformControls,status,vistaPorCorte,registrarVista:v=>{if(vistaHerr===v)return;if(vistaActiva)cerrarVista(false);vistaHerr=v;avisarVista(false)},soltarVista:v=>{if(vistaHerr!==v)return;if(vistaActiva)cerrarVista(false);vistaHerr=null;avisarVista(false)},cerrarVista,abrirVista,rehacerVista,get enVista(){return !!vistaActiva},get meshes(){return meshes},get selected(){return selected},busy:()=>bedMode||explode||xray,cutWithPlanes});
-const ctxIntel={THREE,scene,camera,renderer,orbit,status,get modoVista(){return modoVista()},ocupadoSinVista:()=>bedMode||explode,registrarVista:v=>{if(vistaHerr===v)return;if(vistaActiva)cerrarVista(false);vistaHerr=v;avisarVista(false)},soltarVista:v=>{if(vistaHerr!==v)return;if(vistaActiva)cerrarVista(false);vistaHerr=null;avisarVista(false)},cerrarVista,abrirVista,rehacerVista,get enVista(){return !!vistaActiva},soupInFrame,faceColorKeys,faceMaterials,
-  get meshes(){return meshes},get selected(){return selected},busy:()=>bedMode||explode||xray,
+const ctxIntel={THREE,scene,camera,renderer,orbit,TransformControls,status,get modoVista(){return modoVista()},ocupadoSinVista:()=>bedMode||explode,registrarVista:v=>{if(vistaHerr===v)return;if(vistaActiva)cerrarVista(false);vistaHerr=v;avisarVista(false)},soltarVista:v=>{if(vistaHerr!==v)return;if(vistaActiva)cerrarVista(false);vistaHerr=null;avisarVista(false)},cerrarVista,abrirVista,rehacerVista,get enVista(){return !!vistaActiva},soupInFrame,faceColorKeys,faceMaterials,
+  get meshes(){return meshes},get selected(){return selected},seleccionar:m=>{selected=m;updateList()},busy:()=>bedMode||explode||xray,
   revisar:l=>revisarPiezas(l,'corte'),
   onActivo:on=>{if(on){(transform.detach(),gizmoTarget=null);clearSurfaceOverlays()}},
   aplicar(target,partes,nombre=i=>`Objeto ${i+1}`){
@@ -2856,7 +2869,10 @@ const ctxIntel={THREE,scene,camera,renderer,orbit,status,get modoVista(){return 
       let n=0;for(const x of p.mallas)n+=x.malla.tri.length/3;
       const sopa=new Float32Array(n*9),col=new Int16Array(n);let k=0;
       for(const x of p.mallas){const P=x.malla.pos,T=x.malla.tri;for(let f=0;f<T.length/3;f++){for(let j=0;j<3;j++){const v=T[3*f+j];sopa[9*k+3*j]=P[3*v];sopa[9*k+3*j+1]=P[3*v+1];sopa[9*k+3*j+2]=P[3*v+2]}col[k++]=Math.min(srcMats.length-1,(x.col?x.col[f]:0)&63)}}
-      const obj=new THREE.Mesh(geometryFromSoup(sopa,col,inv),srcMats.map(q=>q.clone()));obj.name=nombre(i);
+      // Modelo con color por vértice (por ejemplo, una textura ya pasada al modelo): cada pieza toma
+      // el color medio de su zona, que es como se imprimirá.
+      const mats=srcMats.map(q=>{const c=q.clone();if(p.color&&(c.vertexColors||c.map)){c.vertexColors=false;c.map=null;c.normalMap=null;c.roughnessMap=null;c.metalnessMap=null;c.aoMap=null;c.emissiveMap=null;c.color.setRGB(...p.color);c.needsUpdate=true}return c});
+      const obj=new THREE.Mesh(geometryFromSoup(sopa,col,inv),mats);obj.name=nombre(i);
       obj.position.copy(target.position);obj.quaternion.copy(target.quaternion);obj.scale.copy(target.scale);target.parent.add(obj);
       basePositions.set(obj.uuid,obj.position.clone());originalMaterials.set(obj.uuid,obj.material);return obj});
     target.removeFromParent();meshes.splice(meshes.indexOf(target),1,...nuevas);
@@ -2868,6 +2884,8 @@ setupSeparacionInteligente(ctxIntel);
 setupBisturiMagnetico(Object.assign(Object.create(ctxIntel),{vistaPorCorte,aplicar:(t,p,n)=>ctxIntel.aplicar(t,p,n),revisar:l=>revisarPiezas(l,'corte')}));
 // Bisturí curvo: varios cortes (uno por pieza atravesada) quedan en un solo «Deshacer».
 setupBisturiCurvo(Object.assign(Object.create(ctxIntel),{vistaPorCorte,cutFreeShape,marcaDeshacer:()=>undo.length,unirDeshacer:n=>{if(undo.length>n+1)undo.splice(n+1)}}));
+// Bisturí cuña: piezas que se incrustan (pelo, barba, ojos…), con la misma maquinaria de corte que el Bisturí curvo.
+setupBisturiCuna(Object.assign(Object.create(ctxIntel),{vistaPorCorte,cutFreeShape,marcaDeshacer:()=>undo.length,unirDeshacer:n=>{if(undo.length>n+1)undo.splice(n+1)}}));
 
 window.bisturi={
  surfaceFaces:m=>surfaceSet(m),setModoVista,get modoVista(){return modoVista()},fijarDemo,get demo(){return demoActiva},get herramientaVista(){return !!vistaHerr},setExplode:a=>{if(vistaActiva){cantidadVista=a;vistaActiva.fijar(a)}else if(explode)setExplodeAmount(a)},get explode(){return explode||!!vistaActiva},alternarVista,get vistaPrevia(){return !!vistaActiva},get xray(){return xray},

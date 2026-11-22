@@ -241,7 +241,7 @@ function montar() {
   $('vEncuadrar').onclick = () => api()?.fit();
   $('vExplosion').onclick = () => api()?.alternarVista();
   // Al entrar a una herramienta de corte o edición, el modelo vuelve a armarse: se sale de la explosión.
-  const herramientasCorte = ['vCortePlano', 'vBisturi', 'vBisturiLibre', 'vBisturiMagnetico', 'vBisturiCurvo', 'hCorteCurvo', 'hInteligente', 'hSeleccion', 'hEncastres', 'vUnir'];
+  const herramientasCorte = ['vCortePlano', 'vBisturi', 'vBisturiLibre', 'vBisturiMagnetico', 'vBisturiCurvo', 'vBisturiCuna', 'hCorteCurvo', 'hInteligente', 'hSeleccion', 'hEncastres', 'vUnir'];
   document.addEventListener('click', e => {
     const b = e.target.closest?.('button'); if (!b || !herramientasCorte.includes(b.id)) return;
     // Separación inteligente respeta la vista elegida (Objeto, Rayos X o Malla).
@@ -325,7 +325,7 @@ function montar() {
     window.dispatchEvent(new CustomEvent('cajon-abierto', { detail: activo ? clave : null }));
     document.querySelectorAll('[data-cajon-rapido]').forEach(x => x.classList.toggle('activo', activo && x.dataset.cajonRapido === clave));
   });
-  window.addEventListener('cajon-abierto', e => { if (e.detail !== 'bisturi' && e.detail !== 'bisturiLibre' && e.detail !== 'bisturiMagnetico' && e.detail !== 'bisturiCurvo') document.querySelectorAll('[data-cajon-rapido].activo').forEach(x => x.classList.remove('activo')); });
+  window.addEventListener('cajon-abierto', e => { if (e.detail !== 'bisturi' && e.detail !== 'bisturiLibre' && e.detail !== 'bisturiMagnetico' && e.detail !== 'bisturiCurvo' && e.detail !== 'bisturiCuna') document.querySelectorAll('[data-cajon-rapido].activo').forEach(x => x.classList.remove('activo')); });
   // En pantalla completa la barra de iconos pasa dentro de la vista (y vuelve a su sitio al salir).
   const barraV = document.querySelector('.barra-vertical'), sitioBarra = document.createComment('barra');
   barraV.before(sitioBarra);
@@ -338,7 +338,7 @@ function montar() {
   // Nombre de la herramienta activa (esquina superior izquierda de la vista).
   const NOMBRES = [
     ['vCortePlano', 'Corte por plano'], ['vBisturi', 'Bisturí'], ['vBisturiLibre', 'Bisturí libre'],
-    ['vBisturiMagnetico', 'Bisturí magnético'], ['vBisturiCurvo', 'Bisturí curvo'], ['hInteligente', 'Separación inteligente'],
+    ['vBisturiMagnetico', 'Bisturí magnético'], ['vBisturiCurvo', 'Bisturí curvo'], ['vBisturiCuna', 'Bisturí cuña'], ['hInteligente', 'Separación inteligente'],
     ['hSeleccion', 'Selección (Pincel)'], ['hEncastres', 'Encastres 3D'], ['vUnir', 'Unir piezas'],
     ['vExplosion', 'Explosión'], ['vMover', 'Mover'], ['vRotar', 'Girar'], ['vEscalar', 'Escalar'],
     ['vSeleccionar', 'Seleccionar']

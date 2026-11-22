@@ -388,3 +388,375 @@ export function setupBisturiCurvo(ctx) {
   window.bisturiCurvo = api;
   return api;
 }
+
+// =====================================================================================
+// Bisturí cuña: saca una pieza que se incrusta (pelo, barba, ojos, un parche…), como el
+// «Polygonal Cut» de CatPin.
+//  1) Se gira el modelo hasta ver bien la zona y se pulsa «Fijar vista»: esa vista es la
+//     dirección en que la cuña entra en el modelo.
+//  2) Se marcan puntos sobre la superficie siguiendo el borde (o «Cilindro»: centro y radio).
+//  3) La cuña se empuja hacia dentro: «Profundidad», «Fondo» (tamaño de la tapa del fondo: menos
+//     del 100 % hace una cuña cónica que encaja sola) y «+ Tramo» para escalones más hondos.
+//  4) Se retoca: arrastrar puntos, tocar una línea para añadir uno, dos toques para borrarlo;
+//     «Mover», «Girar» y «Escalar» mueven la cuña entera (la dirección de entrada va con ella).
+//  5) «Cortar»: la pieza sale maciza y la de debajo queda con el hueco exacto.
+// =====================================================================================
+export function setupBisturiCuna(ctx) {
+  const { THREE, scene, camera, renderer, orbit, status } = ctx;
+  const $ = id => document.getElementById(id);
+  const lienzo = renderer.domElement, caja = lienzo.parentElement;
+  let activo = false, ocupado = false, fase = 'vista', modo = 'poligono';
+  // La cuña vive en un «pivote»: sus ejes locales son U, V (plano de la vista) y Z = dirección de entrada.
+  const pivote = new THREE.Object3D(); scene.add(pivote);
+  let puntos = [], cerrado = false, elegido = -1;                 // puntos: {x, y, w} en coordenadas del pivote
+  let tramos = [{ D: 0, s: .6 }], wTop = null, wC = 0, cil = null; // cil: {x, y, w, r, lados}
+  let gizmo = null;
+
+  // ---------- barra ----------
+  const barra = document.createElement('div'); barra.className = 'bisturi-barra abajo bk-barra'; barra.hidden = true;
+  barra.innerHTML = `<p class="bisturi-info bk-info"></p>
+    <span class="bk-grupo bk-g-vista">
+      <button type="button" class="secondary bk-modo" title="Contorno libre o cilindro">Modo: contorno</button>
+      <button type="button" class="bk-fijar">Fijar vista</button></span>
+    <span class="bk-grupo bk-g-contorno" hidden>
+      <button type="button" class="secondary bk-deshacer">Quitar punto</button>
+      <button type="button" class="bk-cerrar" disabled>Cerrar contorno</button>
+      <label class="bk-lados" hidden>Lados <input type="range" min="6" max="48" step="1" value="12"> <b>12</b></label></span>
+    <span class="bk-grupo bk-g-cuna" hidden>
+      <label>Profundidad <input class="bk-prof" type="range" min="0" max="1000" step="1"> <b class="bk-prof-v"></b></label>
+      <label>Fondo <input class="bk-fondo" type="range" min="30" max="100" step="1"> <b class="bk-fondo-v"></b></label>
+      <span class="bk-tramos"><button type="button" class="secondary bk-mas">+ Tramo</button><button type="button" class="secondary bk-menos">− Tramo</button> <b class="bk-tramos-v"></b></span>
+      <span class="bk-transf"><button type="button" class="secondary bk-t" data-m="translate">Mover</button><button type="button" class="secondary bk-t" data-m="rotate">Girar</button><button type="button" class="secondary bk-t" data-m="scale">Escalar</button></span>
+      <button type="button" class="bk-cortar">Cortar</button></span>
+    <span class="bk-grupo bk-g-cola" hidden><b class="bk-cola-v"></b> <button type="button" class="secondary bk-saltar">Saltar</button></span>
+    <button type="button" class="secondary bk-borrar">Empezar de nuevo</button>`;
+  ['pointerdown', 'pointerup', 'pointermove', 'wheel', 'keydown'].forEach(t => barra.addEventListener(t, e => e.stopPropagation()));
+  caja.append(barra);
+  const q = s => barra.querySelector(s), info = t => { q('.bk-info').textContent = t; };
+  const capa = document.createElement('canvas'); capa.className = 'bc-capa bk-capa'; capa.hidden = true; caja.append(capa);
+  const c2 = capa.getContext('2d');
+
+  // Vista 3D de la cuña (verde translúcida, con sus aristas)
+  const matCuna = new THREE.MeshBasicMaterial({ color: 0x5cff7a, transparent: true, opacity: .28, side: THREE.DoubleSide, depthWrite: false });
+  const cunaVis = new THREE.Mesh(new THREE.BufferGeometry(), matCuna); cunaVis.renderOrder = 9; cunaVis.raycast = () => {}; cunaVis.visible = false; pivote.add(cunaVis);
+  const aristas = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x9dffb0, transparent: true, opacity: .8, depthTest: false }));
+  aristas.renderOrder = 10; aristas.raycast = () => {}; aristas.visible = false; pivote.add(aristas);
+
+  // ---------- utilidades ----------
+  const visibles = () => ctx.meshes.filter(m => m.visible);
+  function cajaModelo() { const b = new THREE.Box3(); for (const m of visibles()) { m.updateWorldMatrix(true, false); b.expandByObject(m); } return b; }
+  const diagModelo = () => { const b = cajaModelo(); return b.isEmpty() ? 1 : b.getSize(new THREE.Vector3()).length(); };
+  const rect = () => lienzo.getBoundingClientRect();
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  const aLocal = v => pivote.worldToLocal(v.clone());
+  const aMundo = (x, y, w) => pivote.localToWorld(new THREE.Vector3(x, y, w));
+  function aPantalla(x, y, w) { const r = rect(), p = aMundo(x, y, w).project(camera); return { x: (p.x + 1) / 2 * r.width, y: (1 - p.y) / 2 * r.height, z: p.z }; }
+  function rayoPantalla(cx, cy) { const r = rect(); ndc.set((cx - r.left) / r.width * 2 - 1, -(cy - r.top) / r.height * 2 + 1); ray.setFromCamera(ndc, camera); return ray; }
+  function tocarModelo(cx, cy) { const h = rayoPantalla(cx, cy).intersectObjects(visibles(), false)[0]; return h ? aLocal(h.point) : null; }
+  // punto de la pantalla sobre el plano local z = w (para arrastrar sin despegarse de su profundidad)
+  function enPlanoW(cx, cy, w) {
+    const r0 = rayoPantalla(cx, cy).ray, o = aLocal(r0.origin), f = aLocal(r0.origin.clone().add(r0.direction)), d = f.sub(o);
+    if (Math.abs(d.z) < 1e-9) return null; const t = (w - o.z) / d.z; if (t < 0) return null;
+    return { x: o.x + d.x * t, y: o.y + d.y * t };
+  }
+  const contorno = () => cil ? Array.from({ length: cil.lados }, (_, i) => { const a = i / cil.lados * Math.PI * 2; return { x: cil.x + cil.r * Math.cos(a), y: cil.y + cil.r * Math.sin(a), w: cil.w }; }) : puntos;
+  function centro(pol) { let x = 0, y = 0; for (const p of pol) { x += p.x; y += p.y; } return { x: x / pol.length, y: y / pol.length }; }
+  function areaPol(pol) { let a = 0; for (let i = 0; i < pol.length; i++) { const p = pol[i], o = pol[(i + 1) % pol.length]; a += p.x * o.y - o.x * p.y; } return a / 2; }
+  function seCruzaPol(P) {
+    const n = P.length, cr = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue;
+      const a = P[i], b = P[(i + 1) % n], c = P[j], d = P[(j + 1) % n];
+      const d1 = cr(a, b, c), d2 = cr(a, b, d), d3 = cr(c, d, a), d4 = cr(c, d, b);
+      if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+    }
+    return false;
+  }
+  const dentro = (P, x, y) => { let s = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a.y > y) !== (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) s = !s; } return s; };
+  const radioPol = pol => { const c = centro(pol); return pol.reduce((s, p) => s + Math.hypot(p.x - c.x, p.y - c.y), 0) / pol.length || 1; };
+
+  // Altura de la tapa de arriba: por encima de toda la superficie que queda dentro del contorno
+  // (rayos en la dirección de entrada), para que la cuña recoja todo lo que sobresale (rizos, mechones…).
+  function medirAltura() {
+    const pol = contorno(); if (pol.length < 3) { wTop = null; return; }
+    wC = pol.reduce((s, p) => s + p.w, 0) / pol.length;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of pol) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
+    const R = diagModelo() * 2, N = new THREE.Vector3(0, 0, 1).applyQuaternion(pivote.getWorldQuaternion(new THREE.Quaternion())).normalize();
+    let wmin = Math.min(...pol.map(p => p.w)); const n = 14, lista = visibles();
+    for (let i = 0; i <= n; i++) for (let j = 0; j <= n; j++) {
+      const x = x0 + (x1 - x0) * i / n, y = y0 + (y1 - y0) * j / n; if (!dentro(pol, x, y)) continue;
+      ray.set(aMundo(x, y, wC - R), N); ray.far = R * 2;
+      const h = ray.intersectObjects(lista, false)[0]; if (h) wmin = Math.min(wmin, aLocal(h.point).z);
+    }
+    ray.far = Infinity;
+    wTop = wmin - radioPol(pol) * .08 - diagModelo() * .002;
+  }
+
+  // ---------- geometría de la cuña (en coordenadas del pivote) ----------
+  // Anillos de la cuña. El de arriba es plano (por encima de todo); el del contorno pasa por cada punto
+  // a su propia altura, y cada tramo baja desde ahí, así el borde del corte sigue exactamente los puntos
+  // y el grueso de la pieza es el mismo en todo el borde. d: lo que baja cada anillo respecto al punto.
+  function anillos() {
+    const out = [{ fijo: wTop, d: 0, s: 1 }, { fijo: null, d: 0, s: 1 }]; let d = 0;
+    for (const t of tramos) { d += Math.max(t.D, 1e-6); out.push({ fijo: null, d, s: t.s }); }
+    return out;
+  }
+  function geometriaCuna() {
+    let pol = contorno().map(p => ({ x: p.x, y: p.y, w: p.w }));
+    if (pol.length < 3) throw Error('Hacen falta al menos tres puntos.');
+    if (seCruzaPol(pol)) throw Error('El contorno se cruza consigo mismo; mueve los puntos para que no se cruce.');
+    if (areaPol(pol) < 0) pol = pol.reverse();
+    if (wTop === null) medirAltura();
+    const wMin = Math.min(...pol.map(p => p.w)); if (wTop >= wMin) wTop = wMin - radioPol(pol) * .08 - diagModelo() * .002;
+    const c = centro(pol), A = anillos(), n = pol.length, pos = new Float32Array(A.length * n * 3), idx = [];
+    A.forEach((a, k) => pol.forEach((p, i) => pos.set([c.x + (p.x - c.x) * a.s, c.y + (p.y - c.y) * a.s, a.fijo !== null ? a.fijo : p.w + a.d], 3 * (k * n + i))));
+    const tri = THREE.ShapeUtils.triangulateShape(pol.map(p => new THREE.Vector2(p.x, p.y)), []);
+    const ultimo = (A.length - 1) * n;
+    for (const [a, b, d] of tri) { idx.push(a, d, b); idx.push(ultimo + a, ultimo + b, ultimo + d); } // arriba mira hacia la cámara, abajo hacia dentro
+    for (let k = 0; k + 1 < A.length; k++) for (let i = 0; i < n; i++) { const j = (i + 1) % n, a = k * n + i, b = k * n + j, cc = (k + 1) * n + j, d = (k + 1) * n + i; idx.push(a, b, cc, a, cc, d); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+    return g;
+  }
+  // La misma cuña en coordenadas del mundo, lista para cortar (con un pequeño desplazamiento opcional).
+  function cortadorMundo(dx = 0, dy = 0) {
+    const g = geometriaCuna(); if (dx || dy) g.translate(dx, dy, 0);
+    pivote.updateWorldMatrix(true, false); g.applyMatrix4(pivote.matrixWorld);
+    if (pivote.matrixWorld.determinant() < 0) { const I = g.index.array; for (let k = 0; k < I.length; k += 3) [I[k + 1], I[k + 2]] = [I[k + 2], I[k + 1]]; g.index.needsUpdate = true; }
+    g.computeVertexNormals(); g.computeBoundingBox(); return g;
+  }
+  function actualizarCuna() {
+    const ver = activo && fase === 'cuna' && !ctx.enVista;
+    if (ver) { try { const g = geometriaCuna(); cunaVis.geometry.dispose(); cunaVis.geometry = g; aristas.geometry.dispose(); aristas.geometry = new THREE.EdgesGeometry(g, 20); } catch (e) { info(e.message); } }
+    cunaVis.visible = aristas.visible = ver; window.bisturiRedibujar?.();
+  }
+
+  // ---------- dibujo de puntos y contorno (capa 2D) ----------
+  function dibujar() {
+    const r = rect(), dpr = Math.min(devicePixelRatio || 1, 2);
+    if (capa.width !== Math.round(r.width * dpr) || capa.height !== Math.round(r.height * dpr)) { capa.width = Math.round(r.width * dpr); capa.height = Math.round(r.height * dpr); capa.style.width = r.width + 'px'; capa.style.height = r.height + 'px'; }
+    c2.setTransform(dpr, 0, 0, dpr, 0, 0); c2.clearRect(0, 0, r.width, r.height);
+    capa.hidden = !activo || fase === 'vista' || ctx.enVista; if (capa.hidden) return;
+    const pol = contorno(); if (!pol.length) return;
+    const P = pol.map(p => aPantalla(p.x, p.y, p.w));
+    c2.lineWidth = 2.5; c2.strokeStyle = '#ffd23f'; c2.beginPath(); P.forEach((p, i) => i ? c2.lineTo(p.x, p.y) : c2.moveTo(p.x, p.y)); if (cerrado || cil) c2.closePath(); c2.stroke();
+    if (cil) return;
+    P.forEach((p, i) => { c2.beginPath(); c2.arc(p.x, p.y, i === elegido ? 8 : 6, 0, Math.PI * 2); c2.fillStyle = i === elegido ? '#4aa8ff' : (i === 0 && !cerrado ? '#ff9f1c' : '#ffd23f'); c2.fill(); c2.lineWidth = 2; c2.strokeStyle = '#0b1e3d'; c2.stroke(); });
+  }
+  orbit.addEventListener('change', () => { if (activo) dibujar(); });
+  window.addEventListener('resize', () => { if (activo) dibujar(); });
+
+  // ---------- estado y botones ----------
+  function pintarBarra() {
+    q('.bk-g-vista').hidden = fase !== 'vista'; q('.bk-g-contorno').hidden = fase !== 'contorno'; q('.bk-g-cuna').hidden = fase !== 'cuna';
+    q('.bk-modo').textContent = modo === 'cilindro' ? 'Modo: cilindro' : 'Modo: contorno';
+    q('.bk-cerrar').disabled = puntos.length < 3; q('.bk-cerrar').hidden = modo === 'cilindro'; q('.bk-deshacer').hidden = modo === 'cilindro';
+    q('.bk-lados').hidden = modo !== 'cilindro';
+    const t = tramos[tramos.length - 1], d = diagModelo();
+    q('.bk-prof').value = Math.round(t.D / (d * .5) * 1000); q('.bk-prof-v').textContent = (t.D >= 10 ? t.D.toFixed(1) : t.D.toPrecision(2)) + ' mm';
+    q('.bk-fondo').value = Math.round(t.s * 100); q('.bk-fondo-v').textContent = Math.round(t.s * 100) + ' %';
+    q('.bk-tramos-v').textContent = tramos.length > 1 ? `${tramos.length} tramos (ajustas el último)` : ''; q('.bk-menos').hidden = tramos.length < 2;
+    q('.bk-g-cola').hidden = !cola.length; q('.bk-cola-v').textContent = cola.length ? `Propuesta: ${cola[0].nombre} (quedan ${cola.length})` : '';
+    if (gizmo) barra.querySelectorAll('.bk-t').forEach(b => b.classList.toggle('activo', !!gizmo.object && gizmo.mode === b.dataset.m));
+  }
+  function textoAyuda() {
+    info(fase === 'vista' ? 'Gira el modelo hasta ver bien la zona que quieres sacar y pulsa «Fijar vista». La cuña entrará en esa dirección.'
+      : fase === 'contorno' ? (modo === 'cilindro' ? 'Toca el centro y arrastra para el radio. Con dos dedos puedes girar la vista.'
+        : !puntos.length ? 'Toca sobre el modelo para poner puntos siguiendo el borde de la zona.'
+        : puntos.length < 3 ? 'Sigue poniendo puntos alrededor de la zona.' : 'Toca el primer punto (naranja) o «Cerrar contorno» para terminar.')
+      : 'Ajusta profundidad y fondo. Arrastra puntos, toca una línea para añadir uno, dos toques para borrarlo. «Cortar» saca la pieza.');
+  }
+  function reiniciar(mantenerVista = false) {
+    puntos = []; cerrado = false; elegido = -1; cil = null; tramos = [{ D: 0, s: .6 }]; wTop = null;
+    if (gizmo) gizmo.detach();
+    if (!mantenerVista) { fase = 'vista'; remapear(false); } else fase = 'contorno';
+    actualizarCuna(); pintarBarra(); textoAyuda(); dibujar();
+  }
+  function fijarVista() {
+    const b = cajaModelo(); if (b.isEmpty()) { status('No hay ninguna pieza visible.'); return; }
+    const N = new THREE.Vector3(); camera.getWorldDirection(N);
+    let V = camera.up.clone().projectOnPlane(N); if (V.lengthSq() < 1e-8) V.set(0, 0, 1).projectOnPlane(N); V.normalize();
+    const U = new THREE.Vector3().crossVectors(V, N).normalize(); // U × V = N: ejes de mano derecha
+    pivote.position.copy(b.getCenter(new THREE.Vector3())); pivote.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(U, V, N)); pivote.scale.set(1, 1, 1);
+    pivote.updateMatrixWorld(true);
+    fase = 'contorno'; remapear(true); pintarBarra(); textoAyuda(); dibujar();
+  }
+  function cerrarContorno() {
+    const pol = contorno(); if (pol.length < 3) return;
+    if (seCruzaPol(pol)) { info('El contorno se cruza consigo mismo; mueve los puntos para que no se cruce.'); return; }
+    cerrado = true; fase = 'cuna'; wTop = null; medirAltura();
+    // valores iniciales: la mitad del tamaño del contorno de hondo, fondo al 60 %
+    if (!tramos[0].D) tramos[0].D = radioPol(pol) * .7;
+    // el pivote pasa al centro del contorno (así girar y escalar actúan sobre la cuña)
+    const c = centro(pol), w = wC, nuevo = aMundo(c.x, c.y, w), viejoInv = pivote.matrixWorld.clone();
+    pivote.position.copy(nuevo); pivote.updateMatrixWorld(true);
+    const inv = pivote.matrixWorld.clone().invert(), mover = p => { const v = new THREE.Vector3(p.x, p.y, p.w).applyMatrix4(viejoInv).applyMatrix4(inv); p.x = v.x; p.y = v.y; p.w = v.z; };
+    if (cil) { const p = { x: cil.x, y: cil.y, w: cil.w }; mover(p); Object.assign(cil, p); } else puntos.forEach(mover);
+    wTop = null; medirAltura();
+    pintarBarra(); textoAyuda(); actualizarCuna(); dibujar();
+  }
+  const cambio = () => { wTop = null; if (fase === 'cuna') { medirAltura(); actualizarCuna(); } pintarBarra(); dibujar(); if (ctx.enVista) ctx.cerrarVista(false); };
+
+  q('.bk-modo').onclick = () => { modo = modo === 'cilindro' ? 'poligono' : 'cilindro'; pintarBarra(); textoAyuda(); };
+  q('.bk-fijar').onclick = fijarVista;
+  q('.bk-cerrar').onclick = cerrarContorno;
+  q('.bk-deshacer').onclick = () => { if (!puntos.length) return; puntos.splice(elegido >= 0 ? elegido : puntos.length - 1, 1); elegido = puntos.length - 1; pintarBarra(); textoAyuda(); dibujar(); };
+  q('.bk-lados input').oninput = e => { q('.bk-lados b').textContent = e.target.value; if (cil) { cil.lados = +e.target.value; cambio(); } };
+  q('.bk-prof').oninput = e => { tramos[tramos.length - 1].D = Math.max(diagModelo() * .002, e.target.value / 1000 * diagModelo() * .5); actualizarCuna(); pintarBarra(); if (ctx.enVista) ctx.rehacerVista?.(); };
+  q('.bk-fondo').oninput = e => { tramos[tramos.length - 1].s = e.target.value / 100; actualizarCuna(); pintarBarra(); if (ctx.enVista) ctx.rehacerVista?.(); };
+  q('.bk-mas').onclick = () => { const t = tramos[tramos.length - 1]; tramos.push({ D: t.D * .5, s: Math.max(.3, t.s * .8) }); actualizarCuna(); pintarBarra(); };
+  q('.bk-menos').onclick = () => { if (tramos.length > 1) tramos.pop(); actualizarCuna(); pintarBarra(); };
+  q('.bk-borrar').onclick = () => { if (ctx.enVista) ctx.cerrarVista(false); reiniciar(); };
+  barra.querySelectorAll('.bk-t').forEach(b => b.onclick = () => {
+    if (!gizmo) {
+      gizmo = new ctx.TransformControls(camera, lienzo); scene.add(gizmo.getHelper());
+      gizmo.addEventListener('dragging-changed', e => { orbit.enabled = !e.value; if (!e.value) { wTop = null; medirAltura(); actualizarCuna(); } });
+      gizmo.addEventListener('objectChange', () => { dibujar(); window.bisturiRedibujar?.(); });
+    }
+    if (gizmo.object && gizmo.mode === b.dataset.m) gizmo.detach(); else { gizmo.setMode(b.dataset.m); gizmo.attach(pivote); }
+    pintarBarra(); window.bisturiRedibujar?.();
+  });
+
+  // ---------- corte ----------
+  async function cortarAhora() {
+    if (fase !== 'cuna') { status('Primero cierra el contorno.'); return false; }
+    let geo; try { geo = cortadorMundo(); } catch (e) { status('No se pudo cortar: ' + e.message); return false; }
+    const d = radioPol(contorno()) * 1e-3, alternativas = [[d, d * .7], [-d * .6, d * 1.3]].map(([x, y]) => { const g = cortadorMundo(x, y); return { hueco: g, pieza: g }; });
+    const bb = geo.boundingBox, lista = visibles().filter(m => { m.updateWorldMatrix(true, false); return new THREE.Box3().setFromObject(m).intersectsBox(bb); });
+    const marca = ctx.marcaDeshacer?.() ?? 0; let hechos = 0, ultimoError = '';
+    cunaVis.visible = aristas.visible = false;
+    let grande = null;
+    for (const m of lista) {
+      try { const r = await ctx.cutFreeShape(m, { hueco: geo, pieza: geo, alternativas }, null); hechos++; if (r?.resto && (!grande || r.resto.geometry.attributes.position.count > grande.geometry.attributes.position.count)) grande = r.resto; }
+      catch (e) { if (!/no corta|abarca toda/.test(e.message)) { console.error(e); ultimoError = e.message; } }
+    }
+    ctx.unirDeshacer?.(marca);
+    // se sigue trabajando sobre el modelo (la pieza con el hueco), no sobre el trozo que salió
+    if (grande && ctx.meshes.includes(grande)) ctx.seleccionar?.(grande);
+    geo.dispose(); for (const a of alternativas) a.hueco.dispose();
+    if (!hechos) { status(ultimoError ? 'No se pudo cortar: ' + ultimoError : 'La cuña no toca ninguna pieza: revisa la vista y el contorno.'); actualizarCuna(); return false; }
+    return true;
+  }
+  const vista = ctx.vistaPorCorte(cortarAhora);
+  vista.texto = 'Vista previa de la cuña: mueve el deslizador para ver la pieza separada. «Cortar» hace el corte.';
+  const vT = vista.terminar.bind(vista);
+  vista.terminar = c => { const r = vT(c); actualizarCuna(); dibujar(); return r; };
+  q('.bk-cortar').onclick = async () => {
+    if (ocupado || fase !== 'cuna') return;
+    if (ctx.enVista) { ctx.cerrarVista(true); despuesDeCortar(); status('Cuña cortada tal como la viste en la vista previa. «Deshacer» la devuelve.'); return; }
+    if (ctx.busy()) return status('Vuelve a la vista ensamblada del modelo y desactiva Rayos X.');
+    ocupado = true; q('.bk-cortar').disabled = true; status('Cortando la cuña…');
+    try { if (await cortarAhora()) { despuesDeCortar(); status('Cuña cortada: la pieza sale maciza y la de debajo tiene su hueco. «Deshacer» la devuelve.'); } }
+    catch (e) { console.error(e); status('No se pudo cortar: ' + e.message); }
+    finally { ocupado = false; q('.bk-cortar').disabled = false; }
+  };
+  function despuesDeCortar() { if (cola.length) { cola.shift(); siguienteDeCola(); } else reiniciar(); }
+
+  // ---------- gestos ----------
+  const dedos = new Set(); let gesto = null, ultimoToque = null, original = null;
+  function remapear(on) {
+    if (on && !original) {
+      original = { L: orbit.mouseButtons.LEFT, R: orbit.mouseButtons.RIGHT, U: orbit.touches.ONE, D: orbit.touches.TWO };
+      orbit.mouseButtons.LEFT = null; orbit.mouseButtons.RIGHT = THREE.MOUSE.ROTATE; orbit.touches.ONE = null; orbit.touches.TWO = THREE.TOUCH.DOLLY_ROTATE;
+    } else if (!on && original) { orbit.mouseButtons.LEFT = original.L; orbit.mouseButtons.RIGHT = original.R; orbit.touches.ONE = original.U; orbit.touches.TWO = original.D; original = null; }
+  }
+  function buscarPunto(x, y, radio) { let mejor = -1, dm = radio; puntos.forEach((p, i) => { const s = aPantalla(p.x, p.y, p.w), d = Math.hypot(s.x - x, s.y - y); if (d < dm) { dm = d; mejor = i; } }); return mejor; }
+  function buscarLinea(x, y) {
+    if (!cerrado || cil) return -1; let mejor = -1, dm = 14;
+    for (let i = 0; i < puntos.length; i++) {
+      const a = aPantalla(puntos[i].x, puntos[i].y, puntos[i].w), b2 = puntos[(i + 1) % puntos.length], b = aPantalla(b2.x, b2.y, b2.w);
+      const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / l2)), d = Math.hypot(a.x + t * dx - x, a.y + t * dy - y);
+      if (d < dm && t > .05 && t < .95) { dm = d; mejor = i; }
+    }
+    return mejor;
+  }
+  caja.addEventListener('pointerdown', e => {
+    if (e.target === lienzo) dedos.add(e.pointerId);
+    if (!activo || ocupado || fase === 'vista' || e.target !== lienzo || gizmo?.dragging || gizmo?.axis) return;
+    if (dedos.size > 1 || e.button !== 0) { gesto = null; return; }
+    if (ctx.enVista) ctx.cerrarVista(false);
+    const r = rect(), x = e.clientX - r.left, y = e.clientY - r.top, radio = e.pointerType === 'mouse' ? 14 : 26;
+    if (fase === 'contorno' && modo === 'cilindro') {
+      const p = tocarModelo(e.clientX, e.clientY); if (!p) { info('Toca sobre el modelo para poner el centro del cilindro.'); return; }
+      cil = { x: p.x, y: p.y, w: p.z, r: 0, lados: +q('.bk-lados input').value }; gesto = { id: e.pointerId, modo: 'radio' }; dibujar(); return;
+    }
+    const i = buscarPunto(x, y, radio);
+    if (i >= 0) {
+      if (fase === 'contorno' && i === 0 && puntos.length >= 3 && !cerrado) { cerrarContorno(); return; }
+      elegido = i; gesto = { id: e.pointerId, modo: 'punto', i, x: e.clientX, y: e.clientY, t: e.timeStamp, movido: false }; dibujar(); return;
+    }
+    const l = buscarLinea(x, y);
+    if (l >= 0) { const a = puntos[l], b = puntos[(l + 1) % puntos.length], s = tocarModelo(e.clientX, e.clientY);
+      const nuevo = s ? { x: s.x, y: s.y, w: s.z } : { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, w: (a.w + b.w) / 2 };
+      puntos.splice(l + 1, 0, nuevo); elegido = l + 1; gesto = { id: e.pointerId, modo: 'punto', i: l + 1, x: e.clientX, y: e.clientY, t: e.timeStamp, movido: true }; cambio(); return; }
+    if (fase === 'contorno') {
+      const p = tocarModelo(e.clientX, e.clientY); if (!p) { info('Ese punto no cae sobre el modelo: toca sobre la superficie.'); return; }
+      puntos.push({ x: p.x, y: p.y, w: p.z }); elegido = puntos.length - 1; pintarBarra(); textoAyuda(); dibujar();
+    }
+  }, { capture: true });
+  caja.addEventListener('pointermove', e => {
+    if (!activo || !gesto || gesto.id !== e.pointerId) return;
+    if (dedos.size > 1) { gesto = null; return; }
+    if (gesto.modo === 'radio') { const p = enPlanoW(e.clientX, e.clientY, cil.w); if (p) { cil.r = Math.hypot(p.x - cil.x, p.y - cil.y); dibujar(); } return; }
+    if (Math.hypot(e.clientX - gesto.x, e.clientY - gesto.y) > 5) gesto.movido = true;
+    if (!gesto.movido) return;
+    const P = puntos[gesto.i]; if (!P) return;
+    const s = tocarModelo(e.clientX, e.clientY);
+    if (s && Math.abs(s.z - P.w) < radioPol(contorno().length >= 3 ? contorno() : [P, { x: P.x + 1, y: P.y, w: P.w }]) * 1.5) { P.x = s.x; P.y = s.y; P.w = s.z; }
+    else { const p = enPlanoW(e.clientX, e.clientY, P.w); if (p) { P.x = p.x; P.y = p.y; } }
+    if (fase === 'cuna') { actualizarCuna(); } dibujar();
+  }, { capture: true });
+  const fin = e => {
+    dedos.delete(e.pointerId);
+    if (!activo || !gesto || gesto.id !== e.pointerId) return;
+    const g = gesto; gesto = null;
+    if (g.modo === 'radio') { if (cil && cil.r > 0) { cerrarContorno(); } else { cil = null; dibujar(); } return; }
+    if (g.modo === 'punto') {
+      if (g.movido) { cambio(); ultimoToque = null; return; }
+      const ant = ultimoToque; ultimoToque = { i: g.i, t: e.timeStamp };
+      if (ant && ant.i === g.i && g.t - ant.t < 450) { // dos toques: borrar el punto
+        ultimoToque = null; if (cerrado && puntos.length <= 3) { info('El contorno necesita al menos tres puntos.'); return; }
+        puntos.splice(g.i, 1); elegido = Math.min(g.i, puntos.length - 1); cambio(); textoAyuda();
+      }
+    }
+  };
+  caja.addEventListener('pointerup', fin, { capture: true });
+  caja.addEventListener('pointercancel', fin, { capture: true });
+
+  // ---------- propuestas (desde la Separación inteligente) ----------
+  // Cada propuesta: { nombre, N: [x,y,z] (dirección de entrada), puntos: [[x,y,z]…] en el mundo }.
+  let cola = [];
+  function cargar(p) {
+    const b = cajaModelo(); const N = new THREE.Vector3().fromArray(p.N).normalize();
+    let V = new THREE.Vector3(0, 1, 0).projectOnPlane(N); if (V.lengthSq() < 1e-6) V = new THREE.Vector3(0, 0, 1).projectOnPlane(N); V.normalize();
+    const U = new THREE.Vector3().crossVectors(V, N).normalize();
+    pivote.position.copy(b.getCenter(new THREE.Vector3())); pivote.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(U, V, N)); pivote.scale.set(1, 1, 1); pivote.updateMatrixWorld(true);
+    puntos = p.puntos.map(a => { const v = aLocal(new THREE.Vector3().fromArray(a)); return { x: v.x, y: v.y, w: v.z }; });
+    cil = null; tramos = [{ D: 0, s: .6 }]; cerrado = false; elegido = -1; fase = 'contorno'; modo = 'poligono'; remapear(true);
+    // mirar la zona desde la dirección de entrada
+    const c = new THREE.Vector3(); p.puntos.forEach(a => c.add(new THREE.Vector3().fromArray(a))); c.multiplyScalar(1 / p.puntos.length);
+    const dist = camera.position.distanceTo(orbit.target); orbit.target.copy(c); camera.position.copy(c).addScaledVector(N, -dist); camera.up.copy(V); orbit.update();
+    cerrarContorno(); requestAnimationFrame(() => requestAnimationFrame(dibujar));
+    info(`Propuesta «${p.nombre}»: revisa el contorno y la cuña, y pulsa «Cortar» (o «Saltar»).`);
+  }
+  function siguienteDeCola() { if (!cola.length) { reiniciar(); status('No quedan propuestas de cuña.'); return; } cargar(cola[0]); pintarBarra(); }
+  q('.bk-saltar').onclick = () => { if (ctx.enVista) ctx.cerrarVista(false); cola.shift(); siguienteDeCola(); };
+
+  // ---------- activar / salir ----------
+  function activar(on) {
+    if (on === activo) return;
+    if (on && ctx.busy()) { status('Vuelve a la vista ensamblada y desactiva Rayos X para usar el Bisturí cuña.'); $('vBisturiCuna')?.classList.remove('activo'); return; }
+    activo = on; barra.hidden = !on;
+    if (on) { ctx.registrarVista(vista); ctx.onActivo?.(true); if (!cola.length) reiniciar(); status('Bisturí cuña: gira el modelo hasta ver bien la zona y pulsa «Fijar vista».'); }
+    else { ctx.soltarVista(vista); cola = []; reiniciar(); gesto = null; remapear(false); capa.hidden = true; }
+  }
+  window.addEventListener('cajon-abierto', e => activar(e.detail === 'bisturiCuna'));
+  for (const id of ['vSeleccionar', 'vMover', 'vRotar', 'vEscalar', 'vCortePlano']) $(id)?.addEventListener('click', () => { if (activo) window.dispatchEvent(new CustomEvent('cajon-abierto', { detail: null })); });
+  const api = {
+    activar, get activo() { return activo; }, get fase() { return fase; }, get puntos() { return puntos.map(p => ({ ...p })); }, get tramos() { return tramos.map(t => ({ ...t })); },
+    // abre la herramienta con una lista de propuestas (una a una)
+    proponer(lista) { cola = lista.slice(); if (!activo) { $('vBisturiCuna')?.click(); } if (!activo) return; siguienteDeCola(); },
+    cortadorMundo, cargar
+  };
+  window.bisturiCuna = api;
+  return api;
+}
