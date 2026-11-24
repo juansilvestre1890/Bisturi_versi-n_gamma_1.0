@@ -69,6 +69,7 @@ function crearPaneles() {
   // Camas: «Ver cama en 3D» y «Mostrar todas las camas», y debajo la cama activa.
   $('bedViewSlot')?.replaceWith($('viewBed3D'));
   paneles.piezas = { titulo: 'Gestionar piezas', nodos: [
+    grupo('Pieza seleccionada', [boton('Eliminar pieza', () => api()?.eliminarPieza(), 'secondary full eliminar-pieza')], 'Se puede recuperar con Deshacer. En computadora también funciona la tecla Supr.'),
     grupo(null, seccion('Camas de impresión', almacen.querySelector('aside.right'))),
     grupo(null, seccion('Posición y giro', almacen.querySelector('aside.right')))
   ] };
@@ -76,7 +77,7 @@ function crearPaneles() {
   paneles.proyecto = { titulo: 'Proyecto', nodos: [
     grupo('Datos del proyecto', [etiqueta('projectName'), $('newBtn'), $('openBtn')]),
     grupo('Tamaño y boquilla', [etiqueta('height'), $('scaleBtn'), etiqueta('nozzle')]),
-    grupo('Modelos de ejemplo', [$('demoBtn'), $('demoMushroomBtn'), $('demoPebbleBtn')])
+    grupo('Modelos de ejemplo', [$('demoBtn'), $('demoMushroomBtn'), $('demoSnowmanBtn'), $('demoCactusBtn'), $('demoRocketBtn'), $('demoPebbleBtn')])
   ] };
   // Cada panel tiene su contenedor propio para no mover nodos al abrir/cerrar.
   for (const [clave, p] of Object.entries(paneles)) {
@@ -105,7 +106,7 @@ function abrir(clave, titulo) {
   $('cajonCuerpo').scrollTop = 0;
 }
 // Al terminar la acción principal de una ventana, la ventana se cierra sola.
-const CIERRAN_VENTANA = ['newBtn', 'demoBtn', 'demoMushroomBtn', 'demoPebbleBtn', 'scaleBtn',
+const CIERRAN_VENTANA = ['newBtn', 'demoBtn', 'demoMushroomBtn', 'demoSnowmanBtn', 'demoCactusBtn', 'demoRocketBtn', 'demoPebbleBtn', 'scaleBtn',
   'exportPlacedBed', 'exportBed', 'exportBedsReport', 'exportBtn', 'reportBtn',
   'pegApplyBtn', 'aQuitarEncastre',
   'showAllBedsPanel', 'viewBed3D', 'assignBed', 'autoLayout', 'applyPlace', 'centerBedView'];
@@ -231,7 +232,7 @@ function montar() {
     const f = [...e.target.files].find(x => /\.(stl|3mf|obj|fbx|glb)$/i.test(x.name));
     if (f) { formato = f.name.split('.').pop().toUpperCase(); mostrarMesa(); }
   }, { capture: true });
-  for (const id of ['demoBtn', 'demoMushroomBtn', 'demoPebbleBtn']) $(id)?.addEventListener('click', () => { formato = 'Ejemplo'; });
+  for (const id of ['demoBtn', 'demoMushroomBtn', 'demoSnowmanBtn', 'demoCactusBtn', 'demoRocketBtn', 'demoPebbleBtn']) $(id)?.addEventListener('click', () => { formato = 'Ejemplo'; });
 
   // Barra vertical.
   $('vSeleccionar').onclick = () => $('selectTool').click();

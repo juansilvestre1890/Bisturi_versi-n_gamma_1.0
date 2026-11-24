@@ -397,3 +397,16 @@ body.con-mesa .mobile-dock,body.con-mesa .mobile-sheet-backdrop{display:none!imp
 .bk-barra label{display:inline-flex;gap:6px;align-items:center;font-size:13px}
 .bk-barra label b{min-width:52px;font-weight:700}
 .bk-barra .bk-t.activo{background:#4aa8ff;color:#fff}
+/* Pantalla completa: la barra de herramientas va siempre en vertical, en la esquina de arriba a la
+   izquierda (también en tableta o móvil en vertical), sin quedar en medio del modelo. */
+.escena-vista:fullscreen .barra-vertical{top:12px;left:12px;transform:none;flex-direction:column;align-self:auto;justify-content:flex-start;overflow-x:hidden;overflow-y:auto;max-height:calc(100% - 24px)}
+.escena-vista:fullscreen .bv-sep{width:auto;height:1px;margin:2px 4px}
+/* …y los paneles de las herramientas se centran en el espacio que queda a la derecha de la barra. */
+.escena-vista:fullscreen .separador{left:calc(50% + 30px);width:min(520px,calc(100% - 96px))}
+.escena-vista:fullscreen .bisturi-barra{left:calc(50% + 30px);max-width:calc(100% - 96px)}
+.escena-vista:fullscreen .si-barra{left:calc(50% + 30px);width:min(760px,calc(100% - 96px))}
+.escena-vista:fullscreen .si-prof{left:72px}
+.cajon .eliminar-pieza,.eliminar-pieza{color:#ff9a9a;border-color:#ff7a7a66}
+.bisturi-barra.bisturi-edicion{left:12px;top:58px;transform:none;max-width:calc(100% - 150px);justify-content:flex-start}
+.bisturi-barra.bisturi-edicion .bisturi-info{text-align:left}
+.escena-vista:fullscreen .bisturi-barra.bisturi-edicion{left:72px}

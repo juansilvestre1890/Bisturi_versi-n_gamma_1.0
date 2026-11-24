@@ -49,3 +49,71 @@ export function apoyarSopa(s) {
   for (let i = 0; i < s.length; i++) out[i] = s[i] + d[i % 3];
   return out;
 }
+
+// ---------- Más ejemplos: muñeco de nieve, cactus en maceta y cohete (mm, eje Z hacia arriba) ----------
+// Cada pieza es una malla cerrada de un solo color; las piezas se tocan o se meten un poco unas en otras,
+// como el sombrero y el tallo del hongo.
+function rot(eje, a) { const c = Math.cos(a), s = Math.sin(a); return eje === 'x' ? p => [p[0], c * p[1] - s * p[2], s * p[1] + c * p[2]] : eje === 'y' ? p => [c * p[0] + s * p[2], p[1], -s * p[0] + c * p[2]] : p => [c * p[0] - s * p[1], s * p[0] + c * p[1], p[2]]; }
+function mover(sopa, ...fs) { for (let i = 0; i < sopa.length; i += 3) { let p = [sopa[i], sopa[i + 1], sopa[i + 2]]; for (const f of fs) p = f(p); sopa[i] = p[0]; sopa[i + 1] = p[1]; sopa[i + 2] = p[2]; } return sopa; }
+const en = (x, y, z) => p => [p[0] + x, p[1] + y, p[2] + z];
+const escala = (x, y, z) => p => [p[0] * x, p[1] * y, p[2] * z];
+function esfera(r, seg = 40, anillos = 24) { const prof = []; for (let i = 0; i <= anillos; i++) { const a = -Math.PI / 2 + i / anillos * Math.PI; prof.push([i === 0 || i === anillos ? 0 : r * Math.cos(a), r * Math.sin(a)]); } return lathe(prof, seg); }
+function capsula(r, h, seg = 32, anillos = 8) { const prof = []; for (let i = 0; i <= anillos; i++) { const a = -Math.PI / 2 + i / anillos * Math.PI / 2; prof.push([i === 0 ? 0 : r * Math.cos(a), r + r * Math.sin(a)]); } for (let i = 0; i <= anillos; i++) { const a = i / anillos * Math.PI / 2; prof.push([i === anillos ? 0 : r * Math.cos(a), r + h + r * Math.sin(a)]); } return lathe(prof, seg); }
+function toro(R, r, segU = 48, segV = 16) { const out = [], P = (i, j) => { const u = i / segU * Math.PI * 2, v = j / segV * Math.PI * 2; return [(R + r * Math.cos(v)) * Math.cos(u), (R + r * Math.cos(v)) * Math.sin(u), r * Math.sin(v)]; };
+  for (let i = 0; i < segU; i++) for (let j = 0; j < segV; j++) { const A = P(i, j), B = P(i + 1, j), C = P(i + 1, j + 1), D = P(i, j + 1); pushTri(out, A, B, C); pushTri(out, A, C, D); } return out; }
+// prisma: polígono convexo en el plano XZ, con grosor t en Y
+function prisma(pol, t) { const out = [], n = pol.length, a = pol.map(([x, z]) => [x, -t / 2, z]), b = pol.map(([x, z]) => [x, t / 2, z]);
+  for (let i = 1; i < n - 1; i++) { pushTri(out, a[0], a[i], a[i + 1]); pushTri(out, b[0], b[i + 1], b[i]); }
+  for (let i = 0; i < n; i++) { const j = (i + 1) % n; pushTri(out, a[i], b[i], b[j]); pushTri(out, a[i], b[j], a[j]); } return out; }
+// junta las piezas; si una quedó con las caras hacia dentro (volumen negativo) se le da la vuelta
+function juntar(partes, palette) {
+  const sopas = partes.map(([s, c]) => { s = Float32Array.from(s); let v = 0; for (let i = 0; i < s.length; i += 9) v += s[i] * (s[i + 4] * s[i + 8] - s[i + 5] * s[i + 7]) - s[i + 1] * (s[i + 3] * s[i + 8] - s[i + 5] * s[i + 6]) + s[i + 2] * (s[i + 3] * s[i + 7] - s[i + 4] * s[i + 6]);
+    if (v < 0) for (let i = 0; i < s.length; i += 9) for (let k = 0; k < 3; k++) { const t = s[i + 3 + k]; s[i + 3 + k] = s[i + 6 + k]; s[i + 6 + k] = t; } return [s, c]; });
+  const total = sopas.reduce((n, [s]) => n + s.length, 0), pos = new Float32Array(total), col = new Int16Array(total / 9); let o = 0;
+  for (const [s, c] of sopas) { pos.set(s, o); col.fill(c, o / 9, (o + s.length) / 9); o += s.length; }
+  return { pos: apoyarSopa(pos), col, palette };
+}
+const filamentos = hex => hex.map((h, i) => ({ hex: h, label: 'Filamento ' + (i + 1) }));
+
+export function sampleSnowman() {
+  const sobreCabeza = (az, el, r) => { const A = az * Math.PI / 180, E = el * Math.PI / 180; return [r * Math.cos(E) * Math.cos(A), r * Math.cos(E) * Math.sin(A), 88 + r * Math.sin(E)]; };
+  const sobreCuerpo = (el, r) => { const E = el * Math.PI / 180; return [r * Math.cos(E), 0, 61 + r * Math.sin(E)]; };
+  const P = [
+    [mover(esfera(26, 56, 32), en(0, 0, 24)), 0],
+    [mover(esfera(19, 48, 28), en(0, 0, 61)), 0],
+    [mover(esfera(14, 44, 26), en(0, 0, 88)), 0],
+    [lathe([[0, 98], [16, 98], [16, 100.5], [10.5, 100.5], [10.5, 115], [0, 115]], 48), 1],
+    [mover(toro(13.5, 4.2, 56, 18), en(0, 0, 75.5)), 2],
+    [mover(lathe([[0, 0], [3.2, 0], [0, 13]], 24), rot('y', Math.PI / 2), en(11, 0, 87)), 3],
+  ];
+  for (const az of [-22, 22]) P.push([mover(esfera(2.2, 16, 10), en(...sobreCabeza(az, 22, 13.2))), 1]);
+  for (const el of [-28, -4, 20]) P.push([mover(esfera(2.6, 16, 10), en(...sobreCuerpo(el, 18.3))), 1]);
+  return juntar(P, filamentos(['#f4f6fb', '#23272f', '#d63a3a', '#f28c28']));
+}
+
+export function sampleCactus() {
+  const P = [
+    [lathe([[0, 0], [19, 0], [23.5, 30], [27, 30], [27, 37], [0, 37]], 64), 1],
+    [lathe([[0, 35], [24, 35], [24, 39], [0, 39]], 64), 2],
+    [mover(capsula(10, 48, 40, 10), en(0, 0, 30)), 0],
+    [mover(capsula(6, 20, 28, 8), rot('y', -Math.PI / 2), en(2, 0, 54)), 0],
+    [mover(capsula(6, 14, 28, 8), en(-24, 0, 50.5)), 0],
+    [mover(capsula(6, 18, 28, 8), rot('y', Math.PI / 2), en(-2, 0, 64)), 0],
+    [mover(capsula(6, 16, 28, 8), en(24, 0, 60.5)), 0],
+    [mover(esfera(3.6, 20, 12), en(0, 0, 98.5)), 4],
+  ];
+  for (let k = 0; k < 5; k++) { const a = k / 5 * Math.PI * 2; P.push([mover(esfera(4.2, 20, 12), escala(1, 1, .55), en(5.2 * Math.cos(a), 5.2 * Math.sin(a), 97.5)), 3]); }
+  return juntar(P, filamentos(['#4caf50', '#c8693f', '#6b4a2f', '#ff7eb6', '#ffd23f']));
+}
+
+export function sampleRocket() {
+  const P = [
+    [lathe([[0, 20], [14, 20], [15, 25], [15, 72], [12.5, 84], [0, 84]], 56), 0],
+    [lathe([[0, 82], [13.2, 82], [11, 90], [7, 98], [3, 102], [0, 103]], 56), 1],
+    [lathe([[0, 11], [8.5, 11], [12, 21], [0, 21]], 40), 3],
+    [mover(lathe([[0, 0], [7.5, 12], [0, 12]], 32), en(0, 0, 0)), 4],
+    [mover(lathe([[0, -2.5], [6.5, -2.5], [6.5, 2.5], [0, 2.5]], 36), rot('y', Math.PI / 2), en(14.2, 0, 58)), 2],
+  ];
+  for (let k = 0; k < 3; k++) P.push([mover(prisma([[12, 46], [12, 22], [28, 8], [28, 20]], 3), rot('z', k / 3 * Math.PI * 2 + Math.PI / 2)), 1]);
+  return juntar(P, filamentos(['#f2f4f8', '#e0403a', '#3aa0ff', '#8a94a6', '#ff9a1f']));
+}

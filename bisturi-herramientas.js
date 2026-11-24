@@ -1,6 +1,7 @@
 // Herramientas Bisturí.
-//  · Bisturí: cada línea dibujada crea un plano de corte (un cuadrado en la vista). Se pueden
-//    dibujar varios; el corte se hace al pulsar «Hacer el corte plano».
+//  · Bisturí: cada línea dibujada crea un plano de corte que entra recto en la figura. Sobre el
+//    modelo aparece un anillo verde en cada parte que la línea cruza de lado a lado: es justo lo
+//    que se va a cortar. Se pueden dibujar varios; el corte se hace al pulsar «Hacer el corte plano».
 //  · Bisturí libre: se rodea una zona con puntos y queda marcada en verde (la parte que la app
 //    reconoce, o lo que encierra el contorno). Se puede sumar otro contorno desde otra vista,
 //    corregir con «Añadir»/«Quitar» o partir de lo pintado con el Pincel; «Hacer el corte»
@@ -45,7 +46,7 @@ export function setupBisturi(ctx) {
   const planos = [];
   const objetivos = () => ctx.selected && ctx.meshes.includes(ctx.selected) ? [ctx.selected] : ctx.meshes.filter(m => m.visible);
   const infoPlanos = () => { $('bisturiPlanoInfo').textContent = planos.length ? `${planos.length} plano(s) listo(s). Pulsa «Hacer el corte plano».` : 'Sin planos. Dibuja una línea sobre la figura.'; };
-  const borrarPlanos = () => { for (const p of planos) { p.malla.traverse(o => { o.geometry?.dispose(); o.material?.dispose?.(); }); grupoPlanos.remove(p.malla); } planos.length = 0; infoPlanos(); };
+  const borrarPlanos = () => { for (const p of planos) { p.malla.traverse(o => { o.geometry?.dispose(); o.material?.dispose?.(); }); grupoPlanos.remove(p.malla); } planos.length = 0; elegido = null; actualizarBarraEdicion?.(); if (modo === 'plano' && !trazo) limpiarCapa(); infoPlanos(); };
 
   function rayo(p) {
     const r = lienzo.getBoundingClientRect(), v = new THREE.Vector2((p.x / r.width) * 2 - 1, -(p.y / r.height) * 2 + 1);
@@ -63,40 +64,326 @@ export function setupBisturi(ctx) {
     for (let i = 0; i <= 16; i++) { const t = i / 16, h = rayo({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }).intersectObjects(lista, false)[0]; if (h) zFront = Math.min(zFront, h.point.clone().sub(C).dot(f)); }
     if (!Number.isFinite(zFront)) return ctx.status('Esa línea no toca la figura. Dibújala encima de la parte que quieres cortar.');
     const aDepth = (r, z) => C.clone().addScaledVector(r.direction, z / r.direction.dot(f));
-    const A3 = aDepth(ra, zFront), B3 = aDepth(rb, zFront), L = A3.distanceTo(B3);
-    if (!(L > 0)) return;
-    // El plano sigue la línea trazada y entra recto en la figura (perpendicular a la pantalla),
-    // sin inclinarse por la perspectiva.
-    const u = B3.clone().sub(A3).normalize(), w = f.clone().addScaledVector(u, -f.dot(u)).normalize();
-    const normal = new THREE.Vector3().crossVectors(u, w).normalize(), point = A3.clone();
-    // Largo = la línea dibujada; hondo = hasta atravesar la figura (el corte llega al otro lado).
-    const caja3 = cajaDe(lista), esq = []; for (const x of [caja3.min.x, caja3.max.x]) for (const y of [caja3.min.y, caja3.max.y]) for (const z of [caja3.min.z, caja3.max.z]) esq.push(new THREE.Vector3(x, y, z));
-    const medio = A3.clone().add(B3).multiplyScalar(.5), fondo = Math.max(...esq.map(v => v.clone().sub(medio).dot(w))) + 1, D = Math.max(L, fondo + 1);
-    const centro = medio.clone().addScaledVector(w, D / 2 - 1);
-    const geo = new THREE.PlaneGeometry(L, D);
-    const malla = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xff7a45, transparent: true, opacity: .35, side: THREE.DoubleSide, depthWrite: false, depthTest: false }));
-    const borde = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0xffb020, depthTest: false }));
-    malla.add(borde); malla.renderOrder = 20; borde.renderOrder = 21;
-    malla.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(u, w, new THREE.Vector3().crossVectors(u, w)));
-    malla.position.copy(centro);
-    grupoPlanos.add(malla);
-    planos.push({ normal, point, cuadrado: { centro: centro.toArray(), u: u.toArray(), w: w.toArray(), mitad: L / 2, mitadW: D / 2 }, malla });
+    const A3 = aDepth(ra, zFront), B3 = aDepth(rb, zFront);
+    if (!(A3.distanceTo(B3) > 0)) return;
+    // El corte guarda los dos extremos de la línea y la dirección de la vista al dibujarla: con eso
+    // se puede mover, inclinar o borrar después (el plano siempre entra recto como se dibujó).
+    const pl = { A: A3, B: B3, f: f.clone(), lista, malla: new THREE.Group(), medios: [] }; // medios: puntos intermedios (t de 0 a 1 sobre la raya)
+    if (!construir(pl)) return ctx.status('Esa línea no cruza ninguna parte de lado a lado. Trázala desde un borde de la parte hasta el otro (por ejemplo, de un lado al otro del brazo).');
+    grupoPlanos.add(pl.malla); planos.push(pl); elegir(pl);
     infoPlanos();
-    ctx.status(`Plano ${planos.length} creado (${L.toFixed(1)} mm). Dibuja más o pulsa «Hacer el corte plano».`);
+    ctx.status(`Corte ${planos.length} marcado. Toca un anillo para elegirlo: arrástralo para moverlo, usa los puntos para inclinarlo o la barra de arriba para ajustarlo.`);
     if (modo === 'plano') ctx.abrirVista();
+  }
+
+  // Recalcula el plano y sus anillos a partir de los extremos A y B. Devuelve false si no corta nada.
+  function construir(pl) {
+    if (pl.quiebre) return construirDoblado(pl);
+    const A = pl.A, B = pl.B, L = A.distanceTo(B); if (!(L > 1e-6)) return false;
+    const u = B.clone().sub(A).normalize(), w = pl.f.clone().addScaledVector(u, -pl.f.dot(u)).normalize();
+    const normal = new THREE.Vector3().crossVectors(u, w).normalize();
+    // Largo = la línea dibujada; hondo = hasta atravesar la figura (el corte llega al otro lado).
+    const caja3 = cajaDe(pl.lista), esq = []; for (const x of [caja3.min.x, caja3.max.x]) for (const y of [caja3.min.y, caja3.max.y]) for (const z of [caja3.min.z, caja3.max.z]) esq.push(new THREE.Vector3(x, y, z));
+    const medio = A.clone().add(B).multiplyScalar(.5), fondo = Math.max(...esq.map(v => v.clone().sub(medio).dot(w))) + 1, D = Math.max(L, fondo + 1);
+    const centro = medio.clone().addScaledVector(w, D / 2 - 1);
+    const cuadrado = { centro: centro.toArray(), u: u.toArray(), w: w.toArray(), mitad: L / 2, mitadW: D / 2 };
+    // Anillos: dónde el plano atraviesa la figura, solo en las partes que la línea cruza de lado a lado
+    // (la misma regla que usa el corte para decidir qué separa).
+    const anillos = seccionesCruzadas(pl.lista, normal, A, cuadrado);
+    if (!anillos.length) return false;
+    Object.assign(pl, { normal, point: A.clone(), cuadrado, anillos, abiertos: false, u, w, radio: Math.max(.18, caja3.getSize(new THREE.Vector3()).length() * .0022) });
+    dibujarAnillos(pl);
+    return true;
+  }
+  // Corte doblado (la raya tiene un punto fuera de la línea): cada tramo entra recto en la figura y
+  // juntos forman una lámina doblada. Se corta como la cuña: con un cuerpo que sigue la raya por un
+  // lado y se cierra lejos por el otro, hacia el extremo más corto de la parte.
+  function construirDoblado(pl) {
+    const P = pl.quiebre, A = P[0], B = P[P.length - 1], L = A.distanceTo(B); if (!(L > 1e-6) || P.length < 3) return false;
+    const u = B.clone().sub(A).normalize(), w = pl.f.clone().addScaledVector(u, -pl.f.dot(u)).normalize(), n = new THREE.Vector3().crossVectors(u, w).normalize();
+    const xy = P.map(p => { const d = p.clone().sub(A); return [d.dot(u), d.dot(n)]; });
+    for (let i = 1; i < xy.length; i++) if (xy[i][0] <= xy[i - 1][0] + 1e-3) return false; // la raya debe avanzar siempre de A a B
+    const caja3 = cajaDe(pl.lista), esq = []; for (const x of [caja3.min.x, caja3.max.x]) for (const y of [caja3.min.y, caja3.max.y]) for (const z of [caja3.min.z, caja3.max.z]) esq.push(new THREE.Vector3(x, y, z));
+    const prof = esq.map(v => v.clone().sub(A).dot(w)), w0 = Math.min(...prof) - 1, w1 = Math.max(...prof) + 1;
+    // lado hacia donde se cierra: el que tiene menos figura dentro de la franja de la raya
+    const alto = x => { for (let i = 1; i < xy.length; i++) if (x <= xy[i][0]) { const t = (x - xy[i - 1][0]) / (xy[i][0] - xy[i - 1][0]); return xy[i - 1][1] + (xy[i][1] - xy[i - 1][1]) * t; } return xy[xy.length - 1][1]; };
+    const lados = [[0, 0], [0, 0]], v = new THREE.Vector3();
+    for (const m of pl.lista) { m.updateMatrixWorld(true); const pos = m.geometry.attributes.position, paso = Math.max(1, Math.floor(pos.count / 30000));
+      for (let i = 0; i < pos.count; i += paso) { v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld).sub(A); const x = v.dot(u); if (x < 0 || x > L) continue;
+        const y = v.dot(n) - alto(x), k = y > 0 ? 0 : 1; lados[k][0]++; lados[k][1] = Math.max(lados[k][1], Math.abs(y)); } }
+    const S = lados[0][0] <= lados[1][0] ? 1 : -1, E = Math.max(lados[S > 0 ? 0 : 1][1] + 3, 5) + Math.max(...xy.map(p => Math.abs(p[1])));
+    const poli = xy.concat([[xy[xy.length - 1][0], S * E], [xy[0][0], S * E]]);
+    // anillo doblado: lo que cada tramo corta, dentro de su tramo
+    const anillos = [];
+    for (let i = 0; i < P.length - 1; i++) {
+      const a = P[i], b = P[i + 1], d = b.clone().sub(a), len = d.length(); d.normalize();
+      const nn = new THREE.Vector3().crossVectors(d, w).normalize();
+      for (const cad of seccionesCruzadas(pl.lista, nn, a, null)) {
+        let tramo = [];
+        for (const q of cad) { const t = q.clone().sub(a).dot(d); if (t >= -1e-6 && t <= len + 1e-6) tramo.push(q); else { if (tramo.length > 1) anillos.push(tramo); tramo = []; } }
+        if (tramo.length > 1) anillos.push(tramo);
+      }
+    }
+    if (!anillos.length) return false;
+    Object.assign(pl, { normal: n, point: A.clone(), cuadrado: null, anillos, abiertos: true, u, w, poli, w0, w1, radio: Math.max(.18, caja3.getSize(new THREE.Vector3()).length() * .0022) });
+    dibujarAnillos(pl);
+    return true;
+  }
+  // Cuerpo cerrado que sigue la raya doblada (para cortarlo como la cuña).
+  function cuerpoDoblado(pl, dx = 0, dy = 0) {
+    const pol = pl.poli.map(([x, y]) => [x + dx, y + dy]), A = pl.quiebre[0];
+    let area = 0; for (let i = 0; i < pol.length; i++) { const a = pol[i], b = pol[(i + 1) % pol.length]; area += a[0] * b[1] - b[0] * a[1]; }
+    if (area < 0) pol.reverse();
+    const tri = earcut(pol.flat()), n = pol.length, pos = [];
+    const P3 = (x, y, z) => A.clone().addScaledVector(pl.u, x).addScaledVector(pl.normal, y).addScaledVector(pl.w, z);
+    const V = [...pol.map(([x, y]) => P3(x, y, pl.w0)), ...pol.map(([x, y]) => P3(x, y, pl.w1))];
+    const t = (a, b, c) => pos.push(...V[a].toArray(), ...V[b].toArray(), ...V[c].toArray());
+    for (let i = 0; i < tri.length; i += 3) { t(tri[i], tri[i + 2], tri[i + 1]); t(n + tri[i], n + tri[i + 1], n + tri[i + 2]); }
+    for (let i = 0; i < n; i++) { const j = (i + 1) % n; t(i, j, n + j); t(i, n + j, n + i); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    // caras hacia fuera (volumen positivo)
+    let vol = 0; for (let i = 0; i < pos.length; i += 9) vol += pos[i] * (pos[i + 4] * pos[i + 8] - pos[i + 5] * pos[i + 7]) - pos[i + 1] * (pos[i + 3] * pos[i + 8] - pos[i + 5] * pos[i + 6]) + pos[i + 2] * (pos[i + 3] * pos[i + 7] - pos[i + 4] * pos[i + 6]);
+    if (vol < 0) { const a = g.attributes.position.array; for (let i = 0; i < a.length; i += 9) for (let k = 0; k < 3; k++) { const x = a[i + 3 + k]; a[i + 3 + k] = a[i + 6 + k]; a[i + 6 + k] = x; } }
+    g.computeVertexNormals(); g.computeBoundingBox(); return g;
+  }
+  const COLOR_ANILLO = 0x35f06a, COLOR_ELEGIDO = 0xff8a1f;
+  function dibujarAnillos(pl) {
+    pl.malla.traverse(o => { if (o !== pl.malla) { o.geometry?.dispose(); o.material?.dispose?.(); } }); pl.malla.clear();
+    const mat = new THREE.MeshBasicMaterial({ color: pl === elegido ? COLOR_ELEGIDO : COLOR_ANILLO });
+    for (const pts of pl.anillos) {
+      const cerrado = !pl.abiertos;
+      const tubo = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, cerrado, 'centripetal'), Math.min(600, pts.length * 2), pl === elegido ? pl.radio * 1.35 : pl.radio, 6, cerrado), mat);
+      tubo.renderOrder = 20; pl.malla.add(tubo);
+    }
+  }
+
+  // ---------- edición del corte elegido ----------
+  let elegido = null;
+  const barraEdicion = document.createElement('div');
+  barraEdicion.className = 'bisturi-barra arriba bisturi-edicion'; barraEdicion.hidden = true;
+  barraEdicion.innerHTML = '<span class="bisturi-info bisturi-ancho"></span>'
+    + '<button type="button" data-ed="sube" title="Mover el corte 1 mm hacia un lado">▲ 1 mm</button>'
+    + '<button type="button" data-ed="baja" title="Mover el corte 1 mm hacia el otro lado">▼ 1 mm</button>'
+    + '<button type="button" data-ed="izq" title="Inclinar 2° a la izquierda">↺ 2°</button>'
+    + '<button type="button" data-ed="der" title="Inclinar 2° a la derecha">↻ 2°</button>'
+    + '<button type="button" data-ed="quitarPunto" class="secondary" title="Quitar el último punto añadido en la raya" hidden>Quitar punto</button>'
+    + '<button type="button" data-ed="borrar" class="secondary" title="Quitar solo este corte">Borrar este corte</button>'
+    + '<button type="button" data-ed="listo" class="secondary" title="Dejar de editar este corte">Listo</button>';
+  caja.append(barraEdicion);
+  ['pointerdown', 'pointerup', 'pointermove'].forEach(t => barraEdicion.addEventListener(t, e => e.stopPropagation()));
+  function medidas(pl) {
+    let mejor = null;
+    for (const pts of pl.anillos) { let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity;
+      for (const p of pts) { const x = p.dot(pl.u), y = p.dot(pl.w); a = Math.min(a, x); b = Math.max(b, x); c = Math.min(c, y); d = Math.max(d, y); }
+      const m = [b - a, d - c]; if (!mejor || m[0] * m[1] > mejor[0] * mejor[1]) mejor = m; }
+    return mejor;
+  }
+  function actualizarBarraEdicion() {
+    barraEdicion.hidden = !(modo === 'plano' && elegido);
+    if (barraEdicion.hidden) return;
+    const m = medidas(elegido), n = planos.indexOf(elegido) + 1;
+    barraEdicion.querySelector('[data-ed="quitarPunto"]').hidden = !(elegido.medios.length || elegido.quiebre);
+    barraEdicion.querySelector('.bisturi-ancho').textContent = elegido.quiebre ? `Corte ${n}: doblado (${elegido.quiebre.length} puntos), corta como la cuña`
+      : `Corte ${n}: ${m[0].toFixed(1)} × ${m[1].toFixed(1)} mm` + (elegido.anillos.length > 1 ? ` (${elegido.anillos.length} partes)` : '');
+  }
+  function elegir(pl) {
+    const antes = elegido; elegido = pl;
+    if (antes && antes !== pl && planos.includes(antes)) dibujarAnillos(antes);
+    if (pl) dibujarAnillos(pl);
+    actualizarBarraEdicion(); dibujarPuntas();
+  }
+  // Aplica un cambio a los extremos; si el corte dejaría de cortar algo, se deshace el cambio.
+  const todos = pl => pl.quiebre || [pl.A, pl.B];
+  function editar(pl, cambio, avisar = true) {
+    const antes = todos(pl).map(v => v.clone()), q0 = pl.quiebre, med0 = pl.medios.slice(); cambio(pl);
+    if (!construir(pl)) {
+      pl.quiebre = q0; pl.medios = med0; if (q0) { pl.A = q0[0]; pl.B = q0[q0.length - 1]; }
+      todos(pl).forEach((v, i) => v.copy(antes[i])); construir(pl);
+      if (avisar) ctx.status(pl.quiebre ? 'Así el corte doblado no saldría bien (la raya debe avanzar de un extremo al otro y cruzar la parte); se queda como estaba.' : 'Ahí el corte ya no cruzaría ninguna parte de lado a lado; se queda donde estaba.'); return false; }
+    actualizarBarraEdicion(); dibujarPuntas(); return true;
+  }
+  const mover = (pl, mm) => editar(pl, p => { for (const v of todos(p)) v.addScaledVector(p.normal, mm); });
+  const girar = (pl, grados) => editar(pl, p => { const m = p.A.clone().add(p.B).multiplyScalar(.5), q = new THREE.Quaternion().setFromAxisAngle(p.f.clone().normalize(), grados * Math.PI / 180);
+    for (const v of todos(p)) v.sub(m).applyQuaternion(q).add(m); });
+  // La raya se dobla: el corte pasa a cortar como la cuña, con la misma selección (anillo y puntos).
+  function doblar(pl, orden, nuevo) {
+    const pts = puntosRaya(pl).map(v => v.clone()); pts[1 + orden] = nuevo.clone();
+    const ok = editar(pl, p => { p.quiebre = pts; p.A = pts[0]; p.B = pts[pts.length - 1]; p.medios = []; });
+    if (ok) ctx.status('Corte doblado: ahora corta como el Bisturí cuña siguiendo la raya. Sigue moviendo los puntos o pulsa «Hacer el corte plano».');
+    return ok;
+  }
+  function borrarUno(pl) {
+    pl.malla.traverse(o => { o.geometry?.dispose(); o.material?.dispose?.(); }); grupoPlanos.remove(pl.malla);
+    planos.splice(planos.indexOf(pl), 1); if (elegido === pl) elegido = null;
+    actualizarBarraEdicion(); dibujarPuntas(); infoPlanos();
+  }
+  barraEdicion.addEventListener('click', e => {
+    const b = e.target.closest('[data-ed]'); if (!b || !elegido) return;
+    ctx.cerrarVista(false);
+    const ed = b.dataset.ed;
+    if (ed === 'sube') mover(elegido, 1); else if (ed === 'baja') mover(elegido, -1);
+    else if (ed === 'izq') girar(elegido, 2); else if (ed === 'der') girar(elegido, -2);
+    else if (ed === 'borrar') { borrarUno(elegido); ctx.status('Corte borrado.'); }
+    else if (ed === 'quitarPunto') {
+      if (elegido.quiebre) editar(elegido, p => { const q = p.quiebre.slice(); q.splice(q.length - 2, 1); if (q.length < 3) { p.quiebre = null; p.A = q[0]; p.B = q[1]; } else p.quiebre = q; });
+      else elegido.medios.pop();
+      actualizarBarraEdicion(); dibujarPuntas(); ctx.status(elegido.quiebre ? 'Punto quitado.' : 'Punto quitado: el corte vuelve a ser plano.'); }
+    else if (ed === 'listo') elegir(null);
+  });
+  // Puntos para inclinar: los extremos de la línea del corte elegido (en la capa de dibujo).
+  const enPantalla = v => { const r = lienzo.getBoundingClientRect(), p = v.clone().project(camera); return { x: (p.x + 1) / 2 * r.width, y: (1 - p.y) / 2 * r.height, delante: p.z < 1 }; };
+  // Raya del corte elegido: discontinua, con un cuadrado verde al principio y naranjas en los demás
+  // puntos. Tocar la raya añade un punto; si un punto del medio se saca de la raya, el corte deja de
+  // ser plano y pasa al Bisturí cuña.
+  const puntoMedio = (pl, t) => pl.A.clone().lerp(pl.B, t);
+  const puntosRaya = pl => pl.quiebre ? pl.quiebre : [pl.A, ...pl.medios.slice().sort((x, y) => x - y).map(t => puntoMedio(pl, t)), pl.B];
+  function dibujarPuntas() {
+    if (modo !== 'plano' || trazo) return;
+    limpiarCapa(); if (!elegido || ctx.enVista) return;
+    const q = puntosRaya(elegido).map(enPantalla);
+
+    c2.setLineDash([6, 6]); c2.lineWidth = 2; c2.strokeStyle = 'rgba(255,138,31,.85)';
+    c2.beginPath(); q.forEach((p, i) => i ? c2.lineTo(p.x, p.y) : c2.moveTo(p.x, p.y)); c2.stroke(); c2.setLineDash([]);
+    q.forEach((p, i) => { const l = i === 0 ? 11 : 9; c2.fillStyle = i === 0 ? '#3ddc6a' : '#ff8a1f'; c2.fillRect(p.x - l, p.y - l, 2 * l, 2 * l); c2.lineWidth = 2; c2.strokeStyle = '#fff'; c2.strokeRect(p.x - l, p.y - l, 2 * l, 2 * l); });
+  }
+  (function bucleEdicion() { if (modo === 'plano' && elegido && !trazo && !edicion) dibujarPuntas(); requestAnimationFrame(bucleEdicion); })();
+  // ¿Qué hay bajo el dedo? Un punto del corte elegido o un anillo.
+  function tocado(p) {
+    if (elegido) {
+      for (const [k, v] of [['A', elegido.A], ['B', elegido.B]]) { const q = enPantalla(v); if (Math.hypot(q.x - p.x, q.y - p.y) <= 22) return { tipo: 'punta', pl: elegido, k }; }
+      const R = puntosRaya(elegido);
+      for (let i = 1; i < R.length - 1; i++) { const q = enPantalla(R[i]); if (Math.hypot(q.x - p.x, q.y - p.y) <= 22) return { tipo: 'medio', pl: elegido, orden: i - 1, t: elegido.quiebre ? null : elegido.medios.slice().sort((x, y) => x - y)[i - 1] }; }
+      // sobre la raya: añadir un punto ahí
+      for (let i = 0; i < R.length - 1; i++) {
+        const a = enPantalla(R[i]), b = enPantalla(R[i + 1]), dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy; if (l2 < 1) continue;
+        const t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2;
+        if (t > .06 && t < .94 && Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y) <= 12) return { tipo: 'raya', pl: elegido, tramo: i, t, punto: R[i].clone().lerp(R[i + 1], t) };
+      }
+    }
+    let mejor = null, dm = 18;
+    for (const pl of planos) for (const pts of pl.anillos) { const paso = Math.max(1, Math.floor(pts.length / 160));
+      for (let i = 0; i < pts.length; i += paso) { const q = enPantalla(pts[i]); if (!q.delante) continue; const d = Math.hypot(q.x - p.x, q.y - p.y); if (d < dm) { dm = d; mejor = pl; } } }
+    return mejor ? { tipo: 'anillo', pl: mejor } : null;
+  }
+  // Arrastre: el anillo se desliza a lo largo de la pieza; un punto inclina el corte.
+  let edicion = null, pendiente = false;
+  function moverEdicion(p) {
+    const ed = edicion; ed.ultimo = p;
+    if (Math.hypot(p.x - ed.inicio.x, p.y - ed.inicio.y) > 6) ed.movido = true;
+    if (!ed.movido || pendiente) return;
+    pendiente = true;
+    requestAnimationFrame(() => {
+      pendiente = false; if (!edicion) return; const q = edicion.ultimo, pl = edicion.pl;
+      if (edicion.tipo === 'anillo') {
+        // cuánto se mueve el dedo en la dirección en que se ve la normal del plano (en pantalla)
+        const m = edicion.A0.clone().add(edicion.B0).multiplyScalar(.5), s0 = enPantalla(m), s1 = enPantalla(m.clone().addScaledVector(edicion.n0, 1));
+        const sx = s1.x - s0.x, sy = s1.y - s0.y, l2 = sx * sx + sy * sy; if (l2 < 1e-6) return;
+        const mm = ((q.x - edicion.inicio.x) * sx + (q.y - edicion.inicio.y) * sy) / l2;
+        editar(pl, p2 => { p2.A.copy(edicion.A0).addScaledVector(edicion.n0, mm); p2.B.copy(edicion.B0).addScaledVector(edicion.n0, mm); }, false);
+      } else if (edicion.tipo === 'medio') {
+        // un punto del medio: si sale de la raya, el corte ya no es plano (se avisa y al soltar pasa a la cuña)
+        const r = rayo(q).ray, fn = pl.f.clone().normalize(), base = pl.A, den = r.direction.dot(fn); if (Math.abs(den) < 1e-6) return;
+        const t = base.clone().sub(r.origin).dot(fn) / den; if (!(t > 0)) return;
+        const nuevo = r.origin.clone().addScaledVector(r.direction, t);
+        if (pl.quiebre) editar(pl, p2 => p2.quiebre[1 + edicion.orden].copy(nuevo), false);
+        else {
+          const ab = pl.B.clone().sub(pl.A), L = ab.length(), u = ab.clone().normalize();
+          const s = nuevo.clone().sub(pl.A).dot(u), lejos = nuevo.clone().sub(pl.A).addScaledVector(u, -s).length();
+          if (lejos > Math.max(1.5, L * .03)) doblar(pl, edicion.orden, nuevo); // sale de la raya: el corte se dobla
+          else { const tn = Math.min(.96, Math.max(.04, s / L)), k = pl.medios.indexOf(edicion.t); if (k >= 0) pl.medios[k] = tn; edicion.t = tn; }
+        }
+      } else {
+        // el punto se mueve sobre el plano de dibujo (de frente a como se trazó la línea)
+        const r = rayo(q).ray, fn = pl.f.clone().normalize(), base = pl[edicion.k], den = r.direction.dot(fn); if (Math.abs(den) < 1e-6) return;
+        const t = base.clone().sub(r.origin).dot(fn) / den; if (!(t > 0)) return;
+        const nuevo = r.origin.clone().addScaledVector(r.direction, t), otro = edicion.k === 'A' ? pl.B : pl.A;
+        if (nuevo.distanceTo(otro) < 1) return;
+        editar(pl, p2 => p2[edicion.k].copy(nuevo), false);
+      }
+      dibujarPuntas();
+    });
+  }
+
+  // Secciones del plano con la figura (en coordenadas del mundo) que quedan dentro del cuadrado:
+  // cada una es un anillo cerrado de puntos sobre la superficie.
+  function seccionesCruzadas(lista, normal, point, c) {
+    const n = normal, d0 = n.dot(point), anillos = [], v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    const dentro = p => { const dx = p.x - c.centro[0], dy = p.y - c.centro[1], dz = p.z - c.centro[2]; return Math.abs(dx * c.u[0] + dy * c.u[1] + dz * c.u[2]) <= c.mitad && Math.abs(dx * c.w[0] + dy * c.w[1] + dz * c.w[2]) <= c.mitadW; };
+    for (const m of lista) {
+      m.updateMatrixWorld(true);
+      const g = m.geometry, pos = g.attributes.position, ix = g.index, nt = (ix ? ix.count : pos.count) / 3;
+      const caja = new THREE.Box3().setFromObject(m), q = Math.max(1e-6, caja.getSize(new THREE.Vector3()).length() * 1e-7);
+      const clave = p => Math.round(p.x / q) + ',' + Math.round(p.y / q) + ',' + Math.round(p.z / q);
+      const punto = new Map(), vecinos = new Map();
+      const unir = (a, b) => { if (a === b) return; (vecinos.get(a) || vecinos.set(a, []).get(a)).push(b); (vecinos.get(b) || vecinos.set(b, []).get(b)).push(a); };
+      for (let f = 0; f < nt; f++) {
+        for (let k = 0; k < 3; k++) v[k].fromBufferAttribute(pos, ix ? ix.getX(3 * f + k) : 3 * f + k).applyMatrix4(m.matrixWorld);
+        const sd = v.map(p => { const x = n.dot(p) - d0; return x === 0 ? 1e-12 : x; });
+        if ((sd[0] > 0) === (sd[1] > 0) && (sd[1] > 0) === (sd[2] > 0)) continue;
+        const cruces = [];
+        for (let k = 0; k < 3; k++) { const j = (k + 1) % 3; if ((sd[k] > 0) === (sd[j] > 0)) continue;
+          const ka = clave(v[k]), kb = clave(v[j]), id = ka < kb ? ka + '|' + kb : kb + '|' + ka;
+          if (!punto.has(id)) punto.set(id, v[k].clone().lerp(v[j], sd[k] / (sd[k] - sd[j])));
+          cruces.push(id); }
+        if (cruces.length === 2) unir(cruces[0], cruces[1]);
+      }
+      // encadenar los tramos en anillos
+      const usado = new Set(), cadenas = [];
+      for (const ini of vecinos.keys()) {
+        if (usado.has(ini)) continue;
+        const cadena = [ini]; usado.add(ini); let prev = null, act = ini;
+        for (;;) { const sig = (vecinos.get(act) || []).find(x => x !== prev && !usado.has(x)); if (!sig) break; usado.add(sig); cadena.push(sig); prev = act; act = sig; }
+        // si el anillo empezó a media cadena, completar hacia el otro lado
+        prev = cadena[1]; act = ini;
+        for (;;) { const sig = (vecinos.get(act) || []).find(x => x !== prev && !usado.has(x)); if (!sig) break; usado.add(sig); cadena.unshift(sig); prev = act; act = sig; }
+        cadenas.push(cadena.map(id => punto.get(id)));
+      }
+      // unir tramos sueltos cuyos extremos coinciden (costuras de la malla)
+      const tol = Math.max(q * 20, caja.getSize(new THREE.Vector3()).length() * 1e-5);
+      for (let k = 0; k < cadenas.length; k++) for (let j = 0; j < cadenas.length; j++) {
+        if (j === k || !cadenas[k] || !cadenas[j]) continue;
+        const A = cadenas[k], B = cadenas[j];
+        if (A[A.length - 1].distanceTo(B[0]) < tol) { cadenas[k] = A.concat(B.slice(1)); cadenas[j] = null; j = -1; }
+        else if (A[A.length - 1].distanceTo(B[B.length - 1]) < tol) { cadenas[k] = A.concat(B.slice(0, -1).reverse()); cadenas[j] = null; j = -1; }
+      }
+      for (const pts of cadenas) {
+        if (!pts || pts.length < 3) continue;
+        if (!c) { anillos.push(pts); continue; }
+        let si = 0; for (const p of pts) if (dentro(p)) si++;
+        if (si >= pts.length - si) anillos.push(pts);
+      }
+    }
+    return anillos;
   }
 
   $('bisturiBorrar').onclick = () => { ctx.cerrarVista(false); borrarPlanos(); ctx.status('Planos borrados.'); };
   // «Explosión» en el Bisturí: vista previa del corte con los planos dibujados.
+  // Hace todos los cortes: primero los planos rectos y después los doblados (como la cuña).
+  async function cortarTodo() {
+    const rectos = planos.filter(p => !p.quiebre), doblados = planos.filter(p => p.quiebre);
+    const marca = ctx.marcaDeshacer?.() ?? 0; let hechos = 0, avisos = [], ultimoError = '';
+    if (rectos.length) { const r = await ctx.cutWithPlanes(rectos.map(p => ({ normal: p.normal, point: p.point, cuadrado: p.cuadrado })), objetivos()); hechos += r.hechos; avisos = r.avisos; }
+    for (const pl of doblados) {
+      const geo = cuerpoDoblado(pl), d = Math.max(.01, pl.A.distanceTo(pl.B) * 1e-3), alternativas = [[d, d * .7], [-d * .6, d * 1.3]].map(([x, y]) => { const g = cuerpoDoblado(pl, x, y); return { hueco: g, pieza: g }; });
+      const bb = geo.boundingBox, lista = ctx.meshes.filter(m => m.visible && new THREE.Box3().setFromObject(m).intersectsBox(bb));
+      for (const m of lista) {
+        try { await ctx.cutFreeShape(m, { hueco: geo, pieza: geo, alternativas }, null); hechos++; }
+        catch (e) { if (!/no corta|abarca toda/.test(e.message)) { console.error(e); ultimoError = e.message; } }
+      }
+      geo.dispose(); for (const a of alternativas) a.hueco.dispose();
+    }
+    ctx.unirDeshacer?.(marca);
+    return { hechos, avisos, ultimoError, piezas: ctx.meshes.length };
+  }
   const vista = ctx.vistaPorCorte(async () => {
     if (!planos.length) { ctx.status('Primero dibuja al menos una línea sobre la figura.'); return false; }
-    const r = await ctx.cutWithPlanes(planos.map(p => ({ normal: p.normal, point: p.point, cuadrado: p.cuadrado })), objetivos());
+    const r = await cortarTodo();
     if (r.hechos) grupoPlanos.visible = false;
     return r.hechos > 0;
   });
   vista.texto = 'Vista previa del corte lista: marca «Demostración» y mueve el deslizador para ver las piezas separadas. «Hacer el corte plano» corta; un toque en la vista vuelve a dibujar.';
   const vistaOrig = vista.terminar.bind(vista);
-  vista.terminar = conservar => { grupoPlanos.visible = true; const r = vistaOrig(conservar); if (conservar) borrarPlanos(); return r; };
+  vista.terminar = conservar => { grupoPlanos.visible = true; const r = vistaOrig(conservar); if (conservar) borrarPlanos(); actualizarBarraEdicion(); return r; };
   $('bisturiCortar').onclick = async () => {
     if (ocupado) return;
     if (ctx.enVista) { ctx.cerrarVista(true); ctx.status('Corte hecho tal como lo viste en la vista previa. «Deshacer» lo devuelve.'); return; }
@@ -104,8 +391,8 @@ export function setupBisturi(ctx) {
     if (ctx.busy()) return ctx.status('Vuelve a la vista ensamblada del modelo y desactiva Rayos X.');
     ocupado = true; $('bisturiCortar').disabled = true;
     try {
-      const r = await ctx.cutWithPlanes(planos.map(p => ({ normal: p.normal, point: p.point, cuadrado: p.cuadrado })), objetivos());
-      if (!r.hechos) ctx.status('Ningún plano separó una parte. Dibuja la línea atravesando de lado a lado la parte que quieres cortar.');
+      const r = await cortarTodo();
+      if (!r.hechos) ctx.status(r.ultimoError ? 'No se pudo cortar: ' + r.ultimoError : 'Ningún plano separó una parte. Dibuja la línea atravesando de lado a lado la parte que quieres cortar.');
       else { borrarPlanos(); ctx.status(`Corte hecho: ${r.hechos} corte(s); ahora hay ${r.piezas} pieza(s).` + (r.avisos.length ? ` El plano ${r.avisos.join(', ')} encontró partes que se cruzan en el modelo; revisa esas piezas en el laminador.` : '')); }
     } catch (e) { console.error(e); ctx.status('No se pudo cortar: ' + e.message); }
     finally { ocupado = false; $('bisturiCortar').disabled = false; }
@@ -438,8 +725,19 @@ export function setupBisturi(ctx) {
     const sintetico = new PointerEvent('pointerdown', { pointerId: primero.pointerId, pointerType: primero.pointerType, isPrimary: true, clientX: primero.clientX, clientY: primero.clientY, button: 0, buttons: 1, bubbles: true, cancelable: true });
     sintetico.__bisturiPasa = true; lienzo.dispatchEvent(sintetico);
   }
+  // «Mover vista»: mientras está encendido, un dedo gira la vista como siempre y no dibuja.
+  let navegar = false;
+  const botonesNavegar = [];
+  const crearBotonNavegar = () => { const b = document.createElement('button'); b.type = 'button'; b.className = 'secondary bisturi-navegar'; b.onclick = () => fijarNavegar(!navegar); botonesNavegar.push(b); return b; };
+  function fijarNavegar(on) {
+    navegar = on; trazo = null; edicion = null;
+    for (const b of botonesNavegar) { b.textContent = on ? '✏️ Volver a dibujar' : '✋ Mover vista'; b.classList.toggle('activo', on); b.title = on ? 'Volver a dibujar con un dedo' : 'Girar y mover la vista con un dedo'; }
+    lienzo.style.cursor = modo ? (on ? 'grab' : 'crosshair') : '';
+    if (modo) { limpiarCapa(); if (!on) dibujarPuntas?.(); }
+    if (modo) ctx.status(on ? 'Mover vista: arrastra para girar, pellizca o usa la rueda para acercar. Pulsa «Volver a dibujar» para seguir cortando.' : (modo === 'plano' ? 'Bisturí: dibuja una línea cruzando la parte que quieres cortar.' : 'Bisturí libre: toca alrededor de la zona para poner puntos.'));
+  }
   caja.addEventListener('pointerdown', e => {
-    if (!modo || (e.target !== lienzo && !e.__bisturiPasa)) return; // solo los toques sobre la vista 3D
+    if (!modo || navegar || (e.target !== lienzo && !e.__bisturiPasa)) return; // solo los toques sobre la vista 3D
     if (ctx.enVista) { toqueVista = { x: e.clientX, y: e.clientY }; return; } // en la vista previa, arrastrar gira la vista; un toque la cierra para dibujar
     activos.add(e.pointerId);
     if (pasar || e.__bisturiPasa) return;
@@ -449,6 +747,22 @@ export function setupBisturi(ctx) {
       e.stopPropagation(); e.preventDefault(); pintando = e.pointerId; try { caja.setPointerCapture(e.pointerId); } catch (_) {}
       pintarZona(e); return;
     }
+    if (modo === 'plano' && !trazo && !edicion && planos.length) {
+      const t = tocado(punto(e));
+      if (t) {
+        e.stopPropagation(); e.preventDefault(); primero = e; ctx.cerrarVista(false);
+        if (t.pl !== elegido) elegir(t.pl);
+        if (t.tipo === 'raya') {
+          if (t.pl.quiebre) { t.pl.quiebre.splice(t.tramo + 1, 0, t.punto); t.orden = t.tramo; t.t = null; }
+          else { const tt = (t.tramo === 0 ? 0 : 0) + t.t; const R = puntosRaya(t.pl), a = R[t.tramo], b = R[t.tramo + 1], ab = t.pl.B.clone().sub(t.pl.A), L2 = ab.lengthSq();
+            const tg = t.punto.clone().sub(t.pl.A).dot(ab) / L2; t.pl.medios.push(tg); t.t = tg; t.orden = t.pl.medios.slice().sort((x, y) => x - y).indexOf(tg); }
+          t.tipo = 'medio'; t.nuevo = true; }
+        edicion = { tipo: t.tipo, k: t.k, t: t.t, orden: t.orden, nuevo: t.nuevo, pl: t.pl, inicio: punto(e), A0: t.pl.A.clone(), B0: t.pl.B.clone(), n0: t.pl.normal.clone(), movido: false };
+        try { caja.setPointerCapture(e.pointerId); } catch (_) {}
+        return;
+      }
+    }
+    if (edicion) { edicion = null; cederVista(); return; } // segundo dedo: deja de editar y mueve la vista
     if (!trazo) {
       e.stopPropagation(); e.preventDefault();
       primero = e; trazo = [punto(e)];
@@ -461,6 +775,7 @@ export function setupBisturi(ctx) {
   caja.addEventListener('pointermove', e => {
     if (pintando === e.pointerId) { e.stopPropagation(); pintarZona(e); return; }
     if (modo === 'libre' && pincelZona && e.pointerType !== 'touch' && e.target === lienzo && !e.buttons && pintando == null) sombraPincel(e);
+    if (edicion && e.pointerId === primero.pointerId) { e.stopPropagation(); moverEdicion(punto(e)); return; }
     if (!modo || pasar || !trazo || e.pointerId !== primero.pointerId) return;
     const p = punto(e);
     // Bisturí libre: un dedo nunca mueve la cámara (para girar o acercar se usan dos dedos o el botón derecho).
@@ -474,12 +789,23 @@ export function setupBisturi(ctx) {
     activos.delete(e.pointerId);
     if (pintando === e.pointerId) { pintando = null; e.stopPropagation(); try { caja.releasePointerCapture(e.pointerId); } catch (_) {} if (e.pointerType === 'touch') quitarSombra(900); return; }
     if (pasar) { if (!activos.size) pasar = false; return; }
+    if (edicion && e.pointerId === primero.pointerId) {
+      e.stopPropagation(); const ed = edicion; edicion = null;
+      if (ed.tipo === 'medio') {
+        if (!ed.pl.quiebre) ctx.status(ed.nuevo ? 'Punto añadido en la raya. Sácalo de la raya para doblar el corte (cortará como el Bisturí cuña).' : 'El punto sigue sobre la raya: el corte sigue siendo plano.');
+        else if (!ed.movido) ctx.status('Corte doblado: mueve los puntos para ajustar la forma.');
+        actualizarBarraEdicion(); dibujarPuntas(); return;
+      }
+      if (ed.movido) { ctx.status(ed.tipo === 'anillo' ? 'Corte movido. Suéltalo donde quieras cortar.' : 'Corte inclinado.'); actualizarBarraEdicion(); }
+      else ctx.status(`Corte ${planos.indexOf(ed.pl) + 1} elegido: arrastra el anillo para moverlo o los puntos naranjas para inclinarlo.`);
+      return;
+    }
     if (!modo || !trazo || e.pointerId !== primero.pointerId) return;
     e.stopPropagation();
     const pts = trazo; trazo = null;
     if (e.type === 'pointercancel') { if (modo === 'plano') limpiarCapa(); return; }
     const a = pts[0], b = pts[pts.length - 1];
-    if (modo === 'plano') { limpiarCapa(); if (Math.hypot(b.x - a.x, b.y - a.y) < 12) return; crearPlano(a, b); }
+    if (modo === 'plano') { limpiarCapa(); if (Math.hypot(b.x - a.x, b.y - a.y) < 12) { if (elegido) elegir(null); return; } crearPlano(a, b); }
     else if (!pts.arrastrado) tocarNodo(a);
   };
   caja.addEventListener('pointerup', fin, { capture: true });
@@ -494,9 +820,9 @@ export function setupBisturi(ctx) {
   // ---------- barras sobre la vista (en lugar del panel lateral) ----------
   // Abajo: los botones de la herramienta activa. Arriba (bisturí libre): profundidad y holgura.
   const barra = (clase, nodosB) => { const d = document.createElement('div'); d.className = 'bisturi-barra ' + clase; d.hidden = true; for (const n of nodosB) if (n) d.append(n); caja.append(d); ['pointerdown', 'pointerup', 'pointermove'].forEach(t => d.addEventListener(t, e => e.stopPropagation())); return d; };
-  const barraPlano = barra('abajo', [$('bisturiPlanoInfo'), $('bisturiCortar'), $('bisturiBorrar')]);
+  const barraPlano = barra('abajo', [$('bisturiPlanoInfo'), $('bisturiCortar'), $('bisturiBorrar'), crearBotonNavegar()]);
   $('bisturiCerrar').textContent = 'Cerrar contorno';
-  const barraLibre = barra('abajo', [$('bisturiLibreInfo'), $('bisturiCerrar'), $('bisturiQuitarPunto'), $('bisturiBorrarPuntos'), bAnadir, bQuitar, bBorrarZona, bCortarZona, bMas]);
+  const barraLibre = barra('abajo', [$('bisturiLibreInfo'), $('bisturiCerrar'), $('bisturiQuitarPunto'), $('bisturiBorrarPuntos'), bAnadir, bQuitar, bBorrarZona, bCortarZona, bMas, crearBotonNavegar()]);
   const barraMedidas = barra('arriba', [$('bisturiProfundidad')?.closest('label'), $('bisturiHolgura')?.closest('label')]);
   [...barraPlano.querySelectorAll('button'), ...barraLibre.querySelectorAll('button')].forEach(b => b.classList.remove('full'));
   const barraLibreQ = () => barraLibre;
@@ -509,9 +835,9 @@ export function setupBisturi(ctx) {
     modo = m; trazo = null; limpiarCapa();
     if (m === 'plano') ctx.registrarVista(vista); else ctx.soltarVista(vista);
     chip.hidden = !m;
-    barraPlano.hidden = m !== 'plano'; barraLibreQ().hidden = barraMedidas.hidden = m !== 'libre';
+    barraPlano.hidden = m !== 'plano'; barraLibreQ().hidden = barraMedidas.hidden = m !== 'libre'; edicion = null; actualizarBarraEdicion();
     chip.textContent = m === 'plano' ? '✕ Salir del bisturí' : '✕ Salir del bisturí libre';
-    lienzo.style.cursor = m ? 'crosshair' : '';
+    lienzo.style.cursor = m ? 'crosshair' : ''; fijarNavegar(false);
     if (!m) limpiarCapa();
     if (m === 'plano') { infoPlanos(); ctx.status('Bisturí: dibuja una línea cruzando la figura para crear un plano de corte.'); }
     if (m === 'libre') { ctx.registrarVista(vistaLibre); infoNodos(); ctx.status('Bisturí libre: toca alrededor de la zona para poner puntos y cierra tocando el primero.'); if (!zonaDesdePincel()) actualizarBarraLibre(); }

@@ -94,6 +94,7 @@ export function setupCortePlano(ctx) {
     if (!on) { ctx.soltarVista(vista); quitarPlano(); } else { ctx.registrarVista(vista); setTimeout(() => { if (activo) ctx.abrirVista(); }, 0); }
     ejes.hidden = cortar.hidden = !on;
     $('vCortePlano')?.classList.toggle('activo', on);
+    window.bisturi?.sincronizarCorte?.();
     if (on) ctx.status('Corte por plano: mueve, gira o cambia el tamaño del plano y pulsa «Hacer el corte». Solo se corta la zona que cubre el plano.');
   }
   $('vCortePlano')?.addEventListener('click', () => { if (!activo) window.dispatchEvent(new CustomEvent('cajon-abierto', { detail: null })); activar(!activo); });
