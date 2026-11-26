@@ -185,6 +185,8 @@ export function setupSeparacionInteligente(ctx) {
       <button type="button" class="si-agregar" title="Pinta sobre el modelo para agregar zonas al color elegido">Agregar</button>
       <button type="button" class="si-quitar" title="Pinta sobre el modelo para quitar zonas (vuelven a «Objeto 1»)">Quitar</button>
       <button type="button" class="si-nueva">+ Nueva pieza</button>
+      <button type="button" class="si-unir" title="Junta varios colores en uno solo">Unir</button>
+      <button type="button" class="si-unir-cancelar secondary" hidden>Cancelar unión</button>
       <label class="si-tam" title="Tamaño del pincel en pantalla">Pincel <input type="range" min="4" max="150" step="1" value="30"></label>
     </div>`;
   caja.append(barra);
@@ -292,8 +294,12 @@ export function setupSeparacionInteligente(ctx) {
     }
     q('.si-agregar').classList.toggle('activo', estado.herr === 'agregar');
     q('.si-quitar').classList.toggle('activo', estado.herr === 'quitar');
-    q('.si-agregar').disabled = estado.activa === null;
-    q('.si-quitar').disabled = estado.activa === 0 || marcadas().length > 1;
+    q('.si-agregar').disabled = estado.activa === null || !!estado.uniendo;
+    q('.si-quitar').disabled = estado.activa === 0 || !!estado.uniendo;
+    const n = marcadas().length, u = q('.si-unir');
+    u.classList.toggle('activo', !!estado.uniendo);
+    u.textContent = estado.uniendo && n ? `Unir (${n})` : 'Unir';
+    q('.si-unir-cancelar').hidden = !estado.uniendo;
     modoPintar(!!estado.herr);
     const clave = marcadas().join(',');
     if (estado.vista && estado.resalte !== clave) { estado.resalte = clave; colorear(null); }
@@ -302,26 +308,44 @@ export function setupSeparacionInteligente(ctx) {
   // Colores marcados (pueden ser varios). «Agregar» y «Quitar» trabajan con uno solo: la pieza activa.
   const marcadas = () => estado.marcadas || (estado.activa !== null && estado.activa >= 0 ? [estado.activa] : []);
   function marcar(lista) { estado.marcadas = lista; estado.activa = lista.length === 1 ? lista[0] : null; }
-  // Tocar un color lo marca o lo desmarca; se pueden marcar varios para unirlos con «Unir piezas».
+  // Tocar un color elige solo ese; con el modo «Unir» encendido, cada toque marca o desmarca un color más.
   // Sin nada marcado, arrastrar gira la vista.
   function elegir(i) {
     if (!estado) return;
     // Al elegir otro color el pincel queda apagado: «Agregar» o «Quitar» se activan a mano.
-    const lista = marcadas().slice(), k = lista.indexOf(i);
-    if (k >= 0) lista.splice(k, 1); else lista.push(i);
+    let lista;
+    if (estado.uniendo) { lista = marcadas().slice(); const k = lista.indexOf(i); if (k >= 0) lista.splice(k, 1); else lista.push(i); }
+    else lista = estado.activa === i ? [] : [i];
     marcar(lista); estado.herr = null; pintarChips();
     // Con el pincel apagado la demostración sigue a la vista (si está marcada): se puede ajustar
     // la profundidad del color elegido y ver el cambio al momento.
     ctx.abrirVista();
-    if (lista.length > 1) return status(`${lista.length} colores marcados: pulsa «Unir piezas» para juntarlos en «Objeto ${lista[0] + 1}», o toca un color para desmarcarlo.`);
+    if (estado.uniendo) return status(lista.length > 1 ? `${lista.length} colores marcados: pulsa «Unir (${lista.length})» para juntarlos en «Objeto ${lista[0] + 1}».` : lista.length ? `Toca los otros colores que quieres unir a «Objeto ${lista[0] + 1}».` : 'Toca los colores que quieres unir.');
     if (estado.activa === null) return;
-    status(`Objeto ${estado.activa + 1}: pulsa «Agregar» para pintar zonas en esta pieza o «Quitar» para sacarlas. Toca otro color para marcar varios y unirlos.`);
+    status(`Objeto ${estado.activa + 1}: pulsa «Agregar» para pintar zonas en esta pieza o «Quitar» para sacarlas.`);
   }
-  // «Unir piezas» con la separación abierta: los colores marcados pasan al primero que se marcó.
+  // Botón «Unir»: el primer toque abre el modo de unir (la pieza elegida queda como la primera);
+  // con dos o más colores marcados, el segundo toque los junta en el primero que se marcó.
+  function botonUnir() {
+    if (!estado || estado.ocupado) return;
+    if (!estado.uniendo) {
+      estado.uniendo = true; estado.herr = null; marcar(marcadas().slice(0, 1)); pintarChips();
+      return status(estado.activa !== null ? `Unir: toca los otros colores que quieres unir a «Objeto ${estado.activa + 1}».` : 'Unir: toca los colores que quieres unir.');
+    }
+    if (marcadas().length < 2) return status('Toca al menos dos colores para unirlos, o pulsa «Cancelar unión».');
+    unirColores();
+  }
+  function cancelarUnion() {
+    if (!estado?.uniendo) return;
+    estado.uniendo = false; marcar(marcadas().slice(0, 1)); pintarChips();
+    status('Unión cancelada; no se cambió nada.');
+  }
+  // Los colores marcados pasan al primero que se marcó.
   function unirColores() {
     if (!estado || estado.ocupado) return;
     const lista = marcadas();
-    if (lista.length < 2) return status('Para unir colores, toca dos o más «Objeto» (quedan marcados) y luego pulsa «Unir piezas».');
+    if (lista.length < 2) return;
+    estado.uniendo = false;
     const destino = lista[0], otros = new Set(lista.slice(1)), et = estado.etiquetas, cambios = [];
     for (let f = 0; f < et.length; f++) if (otros.has(et[f])) { cambios.push(f, et[f]); et[f] = destino; }
     const prof = [...otros].filter(L => estado.prof.has(L)).map(L => [L, estado.prof.get(L)]);
@@ -335,11 +359,12 @@ export function setupSeparacionInteligente(ctx) {
   // «Deshacer» con la separación abierta: revierte la última unión de colores (solo las caras que no se repintaron).
   function deshacerUnion() {
     const u = estado?.uniones?.pop(); if (!u) return false;
+    estado.uniendo = false;
     if (ctx.enVista) ctx.cerrarVista(false);
     const et = estado.etiquetas;
     for (let k = 0; k < u.cambios.length; k += 2) if (et[u.cambios[k]] === u.destino) et[u.cambios[k]] = u.cambios[k + 1];
     for (const [L, D] of u.prof) estado.prof.set(L, D);
-    marcar(u.marcadas.filter(L => et.includes(L))); estado.herr = null; estado.version = (estado.version || 0) + 1;
+    marcar([u.destino]); estado.herr = null; estado.version = (estado.version || 0) + 1;
     colorear(null); pintarChips(); ctx.abrirVista();
     status('Unión de colores deshecha.');
     return true;
@@ -356,7 +381,9 @@ export function setupSeparacionInteligente(ctx) {
   }
   q('.si-agregar').onclick = () => herramienta('agregar');
   q('.si-quitar').onclick = () => herramienta('quitar');
-  q('.si-nueva').onclick = () => { if (!estado) return; marcar([estado.total++]); estado.herr = null; pintarChips(); status(`Objeto ${estado.activa + 1}: pulsa «Agregar» y pinta sobre el modelo las zonas que van en esta pieza.`); };
+  q('.si-unir').onclick = () => botonUnir();
+  q('.si-unir-cancelar').onclick = () => cancelarUnion();
+  q('.si-nueva').onclick = () => { if (!estado) return; estado.uniendo = false; marcar([estado.total++]); estado.herr = null; pintarChips(); status(`Objeto ${estado.activa + 1}: pulsa «Agregar» y pinta sobre el modelo las zonas que van en esta pieza.`); };
   q('.si-cancelar').onclick = () => { salir(); status('Separación inteligente cancelada; el modelo no cambió.'); };
   q('.si-separar').onclick = () => ejecutar();
 
@@ -792,7 +819,7 @@ export function setupSeparacionInteligente(ctx) {
   }
   $('hInteligente')?.addEventListener('click', iniciar);
   window.addEventListener('cajon-abierto', e => { if (e.detail) salir(); });
-  const api = { iniciar, salir, get activo() { return !!estado; }, get estado() { return estado; }, separarAhora: ejecutar, unirColores, deshacerUnion };
+  const api = { iniciar, salir, get activo() { return !!estado; }, get estado() { return estado; }, separarAhora: ejecutar, deshacerUnion };
   window.bisturiInteligente = api;
   return api;
 }

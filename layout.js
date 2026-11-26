@@ -246,7 +246,7 @@ function montar() {
   document.addEventListener('click', e => {
     const b = e.target.closest?.('button'); if (!b || !herramientasCorte.includes(b.id)) return;
     // Separación inteligente respeta la vista elegida (Objeto, Rayos X o Malla).
-    if (b.id !== 'hInteligente' && !(b.id === 'vUnir' && window.bisturiInteligente?.activo) && api()?.modoVista === 'rayos') api().setModoVista('objeto');
+    if (b.id !== 'hInteligente' && api()?.modoVista === 'rayos') api().setModoVista('objeto');
     if (api()?.explode && !api()?.vistaPrevia) { $('explodeBtn').click(); api()?.status?.('Explosión desactivada: el modelo vuelve a estar armado para cortar.'); }
   }, true);
   // «Vista»: menú con tres modos de ver la malla.
@@ -277,8 +277,7 @@ function montar() {
   menuVista.addEventListener('click', e => { const b = e.target.closest('[data-modo]'); if (!b) return; api()?.setModoVista(b.dataset.modo); cerrarMenuVista(); actualizarDatos?.(); });
   document.addEventListener('click', e => { if (!menuVista.hidden && !menuVista.contains(e.target)) cerrarMenuVista(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !menuVista.hidden) cerrarMenuVista(); });
-  // Con la Separación inteligente abierta, «Unir piezas» junta los colores marcados.
-  $('vUnir').onclick = () => window.bisturiInteligente?.activo ? window.bisturiInteligente.unirColores() : api()?.mergeVisiblePieces();
+  $('vUnir').onclick = () => api()?.mergeVisiblePieces();
   // Deslizador de explosión: aparece con el botón Explosión y en las herramientas de corte.
   // «Demostración»: con la casilla marcada, el usuario separa las piezas con el deslizador.
   // Sin marcar, el deslizador no funciona y las piezas quedan juntas (en las herramientas de corte
