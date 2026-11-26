@@ -18,7 +18,7 @@ import {surfacePreviewCounts} from './surface-preview.js';
 import {validateAlignmentPinSpec} from './alignment-pin.js';
 import {validateDovetailSpec,assertDovetailVolumeChange} from './dovetail-connector.js';
 import {dovetailGeometry,cylindricalGeometry} from './connector-geometry.js';
-import {aplicarEncastreExacto,prismaSuelto,colaDeMilano} from './encastre-exacto.js';
+import {aplicarEncastreExacto,prismaSuelto,colaDeMilano} from './encastre-exacto.js?v=20261124b';
 import {encastresEnCorte,diagnostico as diagEncastre} from './nucleo-encastres.js?v=20261108a';
 import {dovetailOutline} from './dovetail-connector.js';
 import {assertRectangularVolumeChange} from './rectangular-connector.js';
@@ -26,7 +26,7 @@ import {recoverBedLayout,assertBedLayoutRoundTrip} from './bed-project-roundtrip
 import {bedViewTransition,captureBedPlacementState} from './bed-view-switch.js';
 import {sliceMeshByWorldPlane} from './plane-cut.js';
 import {setupCortePlano} from './corte-plano.js?v=20261121a';
-import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261122l';
+import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261126a';
 import {setupBisturiMagnetico} from './bisturi-magnetico.js?v=20261117a';
 import {setupBisturiCurvo,setupBisturiCuna} from './bisturi-curvo.js?v=20261123b';
 import {setupBisturi} from './bisturi-herramientas.js?v=20261123c';
@@ -620,7 +620,7 @@ function snapshot(){return {items:meshes.map(m=>({m,g:m.geometry,parent:m.parent
 function save(){undo.push(snapshot());if(undo.length>50)undo.shift();redo=[];dirty=true}
 function applyVisualState(){meshes.forEach(m=>{const mats=Array.isArray(m.material)?m.material:[m.material];mats.forEach(mat=>{if(!mat)return;mat.transparent=xray;mat.opacity=xray?.35:1;mat.depthWrite=!xray;mat.needsUpdate=true})});$('xrayBtn').classList.toggle('active',xray);$('explodeBtn').classList.toggle('active',explode)}
 function restore(s){clearSurfaceOverlays();disablePegTouch();pegCustomOffsets=null;pegAutoInfo=null;clearPegMarkers();touchPlaneActive=false;syncPlaneTouchUI();setGuide(false);cutPair=null;syncResultButtons();(transform.detach(),gizmoTarget=null);const desired=new Set(s.items.map(v=>v.m));for(const m of meshes)if(!desired.has(m))m.removeFromParent();meshes=s.items.map(v=>v.m);for(const v of s.items){if(v.m.parent!==v.parent)v.parent.add(v.m);v.m.geometry=v.g;v.m.position.fromArray(v.p);v.m.rotation.set(...v.r);v.m.scale.fromArray(v.s);v.m.visible=v.visible!==false}root.position.fromArray(s.rootPosition||[0,0,0]);root.scale.fromArray(s.rootScale||[1,1,1]);root.quaternion.fromArray(s.rootQuaternion||[0,0,0,1]);explode=!!s.explode;xray=!!s.xray;explodeOrigins=new Map((s.explodeOrigins||[]).map(([id,v])=>[id,new THREE.Vector3().fromArray(v)]));beds=s.beds.map(b=>({...b,items:[...b.items],placements:structuredClone(b.placements)}));nextBedId=s.nextBedId||Math.max(...beds.map(b=>b.id),0)+1;activeBed=beds.some(b=>b.id===s.activeBed)?s.activeBed:beds[0].id;selected=meshes.find(m=>m.uuid===s.selected)||null;modelLoaded=meshes.length>0;for(const [id,faces] of (s.surfaces||[])){const mesh=meshes.find(m=>m.uuid===id);if(mesh){surfaceSelections.set(id,new Set(faces));updateSurfaceOverlay(mesh)}}for(const [id,face] of (s.surfaceTouches||[]))if(surfaceSelections.get(id)?.has(face))lastSurfaceTouch.set(id,face);applyVisualState();refreshBeds();updateList();updateStats();if(bedMode)updateBedStage();if(selected&&tool==='Mover'&&!bedMode&&!explode)attachGizmo(selected);syncResultButtons()}
-function undoStep(){if(vistaActiva){cerrarVista(false);status('Vista previa cerrada; no se cortó nada.');return}if(!undo.length)return;redo.push(snapshot());restore(undo.pop());status('Acción deshecha.')}
+function undoStep(){if(window.bisturiInteligente?.deshacerUnion?.())return;if(vistaActiva){cerrarVista(false);status('Vista previa cerrada; no se cortó nada.');return}if(!undo.length)return;redo.push(snapshot());restore(undo.pop());status('Acción deshecha.')}
 function redoStep(){if(vistaActiva)cerrarVista(false);if(!redo.length)return;undo.push(snapshot());restore(redo.pop());status('Acción rehecha.')}
 function clear(){if($('importDiagnosis'))$('importDiagnosis').textContent='Carga un modelo para comprobar sus mallas.';clearSurfaceOverlays();disablePegTouch();pegCustomOffsets=null;pegAutoInfo=null;clearPegMarkers();touchPlaneActive=false;syncPlaneTouchUI();setGuide(false);cutPair=null;syncResultButtons();leaveBed();(transform.detach(),gizmoTarget=null);root.clear();root.position.set(0,0,0);root.rotation.set(0,0,0);root.scale.set(1,1,1);meshes=[];selected=null;undo=[];redo=[];basePositions.clear();explodeOrigins.clear();originalMaterials.clear();modelLoaded=false;dirty=false;explode=false;xray=false;applyVisualState();updateList();updateStats();resetBeds()}
 function prepare(object,name,agregar=false){if(agregar&&modelLoaded){agregarObjeto(object,name);return}clear();root.add(object);root.updateMatrixWorld(true);object.traverse(child=>{if(!child.isMesh)return;if(!child.geometry?.attributes?.position)return;const mat=child.material;if(Array.isArray(mat))child.material=mat.map(m=>m.clone());else child.material=mat?.clone()||new THREE.MeshStandardMaterial({color:0x4da7eb});child.name=child.name||`Pieza ${meshes.length+1}`;meshes.push(child);originalMaterials.set(child.uuid,child.material);basePositions.set(child.uuid,child.position.clone());});modelLoaded=meshes.length>0;loadRaycastAcceleration().then(ok=>{if(ok&&modelLoaded)accelerateSurfaceMeshes(meshes)});$('projectName').value=name;fit();updateList();updateStats();refreshBeds();status(`${meshes.length} objeto(s) de malla cargado(s). Se pueden inspeccionar aunque tengan defectos.`);dirty=true;diagnoseAfterImport()}
@@ -703,7 +703,7 @@ function download(data,name,mime){
 const SIMP_DESDE=Infinity,SIMP_TOLERANCIA=.0005,SIMP_MINIMO=80000;
 let trabajadorSimp=null,simpId=0;
 function simplificarGeometria(geo,objetivo,alAvanzar){
- trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261122l',import.meta.url),{type:'module'});
+ trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261126a',import.meta.url),{type:'module'});
  const id=++simpId,pos=geo.attributes.position,col=geo.attributes.color;
  const P=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){P[3*i]=pos.getX(i);P[3*i+1]=pos.getY(i);P[3*i+2]=pos.getZ(i)}
  let C=null;if(col){C=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){C[3*i]=col.getX(i);C[3*i+1]=col.getY(i);C[3*i+2]=col.getZ(i)}}
@@ -1463,6 +1463,85 @@ function separateForReview(piece,normal,distance){
   piece.parent.updateWorldMatrix(true,false);piece.parent.worldToLocal(p);piece.position.copy(p);
   basePositions.set(piece.uuid,piece.position.clone());piece.updateMatrixWorld(true);
 }
+// Quita triángulos de área nula (astillas que deja la reparación de uniones en T): la astilla (a,b,c),
+// con c sobre la arista a-b, y su vecino (b,a,d) se cambian por (c,a,d) y (b,c,d), que cubren lo mismo.
+function quitarAstillas(geo){
+  const P=geo.attributes.position,ix=geo.index,n=(ix?ix.count:P.count)/3,mapa=new Map(),pos=[],tri=new Int32Array(n*3),mat=new Int32Array(n);
+  for(let i=0;i<n*3;i++){const v=ix?ix.getX(i):i,x=P.getX(v),y=P.getY(v),z=P.getZ(v),k=x+','+y+','+z;let j=mapa.get(k);if(j===undefined){j=pos.length/3;mapa.set(k,j);pos.push(x,y,z)}tri[i]=j}
+  for(const g of geo.groups)for(let f=g.start/3;f<Math.min(n,(g.start+g.count)/3);f++)mat[f]=g.materialIndex;
+  const V=i=>[pos[3*i],pos[3*i+1],pos[3*i+2]],L=(a,b)=>Math.hypot(pos[3*a]-pos[3*b],pos[3*a+1]-pos[3*b+1],pos[3*a+2]-pos[3*b+2]);
+  const area=(a,b,c)=>{const A=V(a),B=V(b),C=V(c),u=[B[0]-A[0],B[1]-A[1],B[2]-A[2]],w=[C[0]-A[0],C[1]-A[1],C[2]-A[2]];return Math.hypot(u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0])/2};
+  const vivo=new Uint8Array(n).fill(1);
+  for(let pasada=0;pasada<50;pasada++){
+    const ar=new Map(),K=(a,b)=>a+'_'+b;
+    for(let f=0;f<n;f++)if(vivo[f])for(let k=0;k<3;k++)ar.set(K(tri[3*f+k],tri[3*f+(k+1)%3]),f);
+    let giros=0;
+    for(let f=0;f<n;f++){
+      if(!vivo[f])continue;const t=[tri[3*f],tri[3*f+1],tri[3*f+2]];
+      if(t[0]===t[1]||t[1]===t[2]||t[0]===t[2]){vivo[f]=0;giros++;continue}
+      let k=0,mx=-1;for(let q=0;q<3;q++){const d=L(t[q],t[(q+1)%3]);if(d>mx){mx=d;k=q}}
+      if(area(...t)>1e-9*mx*mx)continue;
+      const a=t[k],b=t[(k+1)%3],c=t[(k+2)%3],g=ar.get(K(b,a));if(g===undefined||g===f||!vivo[g])continue;
+      const u=[tri[3*g],tri[3*g+1],tri[3*g+2]],d=u.find(x=>x!==a&&x!==b);if(d===undefined||d===c)continue;
+      tri[3*f]=c;tri[3*f+1]=a;tri[3*f+2]=d;tri[3*g]=b;tri[3*g+1]=c;tri[3*g+2]=d;mat[f]=mat[g];giros++;break;
+    }
+    if(!giros)break;
+  }
+  const caras=[];for(let f=0;f<n;f++)if(vivo[f])caras.push(f);caras.sort((x,y)=>mat[x]-mat[y]);
+  const idx=new Uint32Array(caras.length*3);caras.forEach((f,i)=>{idx[3*i]=tri[3*f];idx[3*i+1]=tri[3*f+1];idx[3*i+2]=tri[3*f+2]});
+  const o=new THREE.BufferGeometry();o.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));o.setIndex(new THREE.BufferAttribute(idx,1));
+  let ini=0;for(let i=1;i<=caras.length;i++)if(i===caras.length||mat[caras[i]]!==mat[caras[ini]]){o.addGroup(3*ini,3*(i-ini),mat[caras[ini]]);ini=i}
+  return o;
+}
+// Alojamiento que atraviesa una parte superpuesta delgada: se le resta el prisma con CSG.
+// Las caras conservan su color (por grupos) y las paredes nuevas toman el del encastre. Si el resultado
+// tiene defectos se repara como en la separación inteligente y, si hace falta, se prueba con el prisma
+// un pelo girado o agrandado; si ninguno sale limpio, devuelve null y el encastre se cancela.
+async function restarAlojamiento(cuerpo,prismas,fuentePrisma,mats){
+  const csg=await loadCSG(),ev=new csg.Evaluator();ev.attributes=['position'];ev.useGroups=true;
+  const matDe=f=>f>=0&&f<mats.length?mats[f]:0,rep=new Map(),objs=new Map();
+  const nf=cuerpo.tri.length/3;for(let f=0;f<nf;f++){const m=matDe(cuerpo.fuente[f]);if(!rep.has(m))rep.set(m,cuerpo.fuente[f])}
+  const mp=matDe(fuentePrisma);if(!rep.has(mp))rep.set(mp,fuentePrisma);
+  const obj=m=>{if(!objs.has(m))objs.set(m,new THREE.MeshBasicMaterial());return objs.get(m)};
+  // geometría soldada con un grupo por color
+  const armar=(pos,tri,matCara)=>{const n=tri.length/3,orden=Array.from({length:n},(_,f)=>f).sort((a,b)=>matCara(a)-matCara(b));
+    const mapa=new Map(),p=[],idx=new Uint32Array(n*3),g=new THREE.BufferGeometry(),lista=[];
+    orden.forEach((f,i)=>{for(let k=0;k<3;k++){const v=tri[3*f+k],x=pos[3*v],y=pos[3*v+1],z=pos[3*v+2],key=x+','+y+','+z;let j=mapa.get(key);if(j===undefined){j=p.length/3;mapa.set(key,j);p.push(x,y,z)}idx[3*i+k]=j}});
+    g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));g.setIndex(new THREE.BufferAttribute(idx,1));
+    let ini=0;for(let i=1;i<=n;i++)if(i===n||matCara(orden[i])!==matCara(orden[ini])){g.addGroup(3*ini,3*(i-ini),lista.length);lista.push(obj(matCara(orden[ini])));ini=i}
+    return {g,lista}};
+  let sem=11;const az=()=>((sem=(sem*16807)%2147483647)/2147483647)*2-1;
+  const variantes=[[1,0]];for(let k=1;k<8;k++)variantes.push([1+.0003+.0008*Math.abs(az()),.0004*az()]);
+  const deObj=new Map([...objs.entries()].map(([m,o])=>[o,m]));
+  for(const [esc,giro] of variantes){
+    const A=armar(cuerpo.pos,cuerpo.tri,f=>matDe(cuerpo.fuente[f]));
+    let a=new csg.Brush(A.g,A.lista),ok=true;a.updateMatrixWorld(true);
+    for(const pr of prismas){
+      const B=armar(pr.pos,pr.tri,()=>mp),g=B.g;
+      if(esc!==1||giro){g.computeBoundingBox();const c=g.boundingBox.getCenter(new THREE.Vector3());g.translate(-c.x,-c.y,-c.z);g.scale(esc,esc,esc);g.rotateX(giro);g.rotateY(-giro*.7);g.rotateZ(giro*.4);g.translate(c.x,c.y,c.z)}
+      const b=new csg.Brush(g,B.lista);b.updateMatrixWorld(true);
+      const r=ev.evaluate(a,b,csg.SUBTRACTION);a.geometry.dispose();g.dispose();
+      if(!r.geometry.attributes.position?.count){ok=false;break}
+      a=new csg.Brush(r.geometry,r.material);a.updateMatrixWorld(true);
+    }
+    if(!ok)continue;
+    const r=await limpiarResta(a.geometry);
+    if(r.defectos||(r.geo.attributes.position?.count||0)<9){r.geo.dispose?.();continue}
+    // misma prueba que se hace al final con la pieza entera; si no la pasa, se repara (quita astillas)
+    const sano=g=>analyzeMeshGeometry(g,{tolerance:1e-6,maxTriangles:4000000}).ok;
+    if(!sano(r.geo)){const sa=quitarAstillas(r.geo);if(sano(sa)){r.geo.dispose?.();r.geo=sa}else sa.dispose()}
+    if(!sano(r.geo)){let fijo=null;try{fijo=(await repararMalla(THREE,r.geo)).geometry}catch(e){console.warn(e)}
+      if(!fijo||!sano(fijo)){fijo?.dispose?.();r.geo.dispose?.();continue}
+      r.geo.dispose?.();r.geo=fijo}
+    const lm=Array.isArray(a.material)?a.material:[a.material];
+    for(const [m,o] of objs)deObj.set(o,m);
+    const G=r.geo,P=G.attributes.position,ix=G.index,n=ix?ix.count:P.count,pos=new Float32Array(n*3),tri=new Uint32Array(n),fuente=new Int32Array(n/3).fill(rep.get(mp));
+    for(let i=0;i<n;i++){const v=ix?ix.getX(i):i;pos[3*i]=P.getX(v);pos[3*i+1]=P.getY(v);pos[3*i+2]=P.getZ(v);tri[i]=i}
+    for(const gr of G.groups){const m=deObj.get(lm[gr.materialIndex]);const fu=rep.get(m??mp);for(let f=gr.start/3;f<Math.min(n/3,(gr.start+gr.count)/3);f++)fuente[f]=fu}
+    G.dispose();return {pos,tri,fuente};
+  }
+  return null;
+}
 async function aplicarEncastreUna(){
   if(bedMode||explode||xray)return status('Vuelve a la vista ensamblada del modelo y desactiva Rayos X.');
   let pair,c,positionInfo;
@@ -1479,9 +1558,9 @@ async function aplicarEncastreUna(){
   try{
     // Pasador / riel: sale de la cara del corte de la mitad positiva hacia la negativa.
     const M=connectorShapesFor(info,m,positive,centers,c,'male'),F=connectorShapesFor(info,m,negative,centers,c,'female');
-    const male=aplicarEncastreExacto(worldSoup(positive),{plano:M.plane,huellas:M.shapes,profundidad:c.depth,sentido:-1,tipo:'saliente',margen:0.6,fuenteNueva:mainFaceIndex(positive.geometry)});
+    const male=await aplicarEncastreExacto(worldSoup(positive),{plano:M.plane,huellas:M.shapes,profundidad:c.depth,sentido:-1,tipo:'saliente',margen:0.6,fuenteNueva:mainFaceIndex(positive.geometry)});
     // Alojamiento / canal: hueco con holgura en la mitad negativa, un poco más profundo que el pasador.
-    const female=aplicarEncastreExacto(worldSoup(negative),{plano:F.plane,huellas:F.shapes,profundidad:c.depth+c.clearance+0.2,sentido:-1,tipo:'hueco',muro:minWall,margen:minWall,fuenteNueva:mainFaceIndex(negative.geometry)});
+    const female=await aplicarEncastreExacto(worldSoup(negative),{plano:F.plane,huellas:F.shapes,profundidad:c.depth+c.clearance+0.2,sentido:-1,tipo:'hueco',muro:minWall,margen:minWall,restar:(c,p,f)=>restarAlojamiento(c,p,f,faceMaterials(negative.geometry)),fuenteNueva:mainFaceIndex(negative.geometry)});
     sepNormal=M.normal.clone();
     pegGeo=exactToGeometry(male,positive,faceMaterials(positive.geometry));
     socketGeo=exactToGeometry(female,negative,faceMaterials(negative.geometry));
@@ -1832,8 +1911,8 @@ async function applyLooseAlignmentPins(pair,c,positionInfo){
     const socketDepth=depthPerSide+c.clearance+0.15,cc={...c,shape:'circular'};
     const PA=connectorShapesFor(info,m,positive,centers,cc,'female'),PB=connectorShapesFor(info,m,negative,centers,cc,'female');
     // Un alojamiento en cada mitad, frente a frente; el pasador suelto entra en los dos.
-    const A=aplicarEncastreExacto(worldSoup(positive),{plano:PA.plane,huellas:PA.shapes,profundidad:socketDepth,sentido:1,tipo:'hueco',muro:minWall,margen:minWall,fuenteNueva:mainFaceIndex(positive.geometry)});
-    const B=aplicarEncastreExacto(worldSoup(negative),{plano:PB.plane,huellas:PB.shapes,profundidad:socketDepth,sentido:-1,tipo:'hueco',muro:minWall,margen:minWall,fuenteNueva:mainFaceIndex(negative.geometry)});
+    const A=await aplicarEncastreExacto(worldSoup(positive),{plano:PA.plane,huellas:PA.shapes,profundidad:socketDepth,sentido:1,tipo:'hueco',muro:minWall,margen:minWall,restar:(c,p,f)=>restarAlojamiento(c,p,f,faceMaterials(positive.geometry)),fuenteNueva:mainFaceIndex(positive.geometry)});
+    const B=await aplicarEncastreExacto(worldSoup(negative),{plano:PB.plane,huellas:PB.shapes,profundidad:socketDepth,sentido:-1,tipo:'hueco',muro:minWall,margen:minWall,restar:(c,p,f)=>restarAlojamiento(c,p,f,faceMaterials(negative.geometry)),fuenteNueva:mainFaceIndex(negative.geometry)});
     alignNormal=PA.normal.clone();pinCenters=PB.centers;
     aGeo=exactToGeometry(A,positive,faceMaterials(positive.geometry));
     bGeo=exactToGeometry(B,negative,faceMaterials(negative.geometry));

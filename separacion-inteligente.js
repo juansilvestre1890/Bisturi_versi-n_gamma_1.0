@@ -285,7 +285,7 @@ export function setupSeparacionInteligente(ctx) {
     const usadas = new Set(estado.etiquetas);
     for (let i = 0; i < estado.total; i++) {
       if (!usadas.has(i) && i !== estado.activa) continue;
-      const b = document.createElement('button'); b.type = 'button'; b.className = 'si-chip' + (i === estado.activa ? ' activo' : '');
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'si-chip' + (marcadas().includes(i) ? ' activo' : '');
       const sw = document.createElement('span'); sw.className = 'si-muestra'; sw.style.background = '#' + colorDe(i).toString(16).padStart(6, '0');
       b.append(sw, `Objeto ${i + 1}`); b.onclick = () => elegir(i);
       host.append(b);
@@ -293,21 +293,56 @@ export function setupSeparacionInteligente(ctx) {
     q('.si-agregar').classList.toggle('activo', estado.herr === 'agregar');
     q('.si-quitar').classList.toggle('activo', estado.herr === 'quitar');
     q('.si-agregar').disabled = estado.activa === null;
-    q('.si-quitar').disabled = estado.activa === 0;
+    q('.si-quitar').disabled = estado.activa === 0 || marcadas().length > 1;
     modoPintar(!!estado.herr);
-    if (estado.vista && estado.resalte !== estado.activa) { estado.resalte = estado.activa; colorear(null); }
+    const clave = marcadas().join(',');
+    if (estado.vista && estado.resalte !== clave) { estado.resalte = clave; colorear(null); }
     mostrarProfundidad();
   }
-  // Tocar otra vez la pieza activa (o el borrador) la deselecciona: sin nada elegido, arrastrar gira la vista.
+  // Colores marcados (pueden ser varios). «Agregar» y «Quitar» trabajan con uno solo: la pieza activa.
+  const marcadas = () => estado.marcadas || (estado.activa !== null && estado.activa >= 0 ? [estado.activa] : []);
+  function marcar(lista) { estado.marcadas = lista; estado.activa = lista.length === 1 ? lista[0] : null; }
+  // Tocar un color lo marca o lo desmarca; se pueden marcar varios para unirlos con «Unir piezas».
+  // Sin nada marcado, arrastrar gira la vista.
   function elegir(i) {
     if (!estado) return;
     // Al elegir otro color el pincel queda apagado: «Agregar» o «Quitar» se activan a mano.
-    estado.activa = estado.activa === i ? null : i; estado.herr = null; pintarChips();
+    const lista = marcadas().slice(), k = lista.indexOf(i);
+    if (k >= 0) lista.splice(k, 1); else lista.push(i);
+    marcar(lista); estado.herr = null; pintarChips();
     // Con el pincel apagado la demostración sigue a la vista (si está marcada): se puede ajustar
     // la profundidad del color elegido y ver el cambio al momento.
     ctx.abrirVista();
+    if (lista.length > 1) return status(`${lista.length} colores marcados: pulsa «Unir piezas» para juntarlos en «Objeto ${lista[0] + 1}», o toca un color para desmarcarlo.`);
     if (estado.activa === null) return;
-    status(`Objeto ${estado.activa + 1}: pulsa «Agregar» para pintar zonas en esta pieza o «Quitar» para sacarlas.`);
+    status(`Objeto ${estado.activa + 1}: pulsa «Agregar» para pintar zonas en esta pieza o «Quitar» para sacarlas. Toca otro color para marcar varios y unirlos.`);
+  }
+  // «Unir piezas» con la separación abierta: los colores marcados pasan al primero que se marcó.
+  function unirColores() {
+    if (!estado || estado.ocupado) return;
+    const lista = marcadas();
+    if (lista.length < 2) return status('Para unir colores, toca dos o más «Objeto» (quedan marcados) y luego pulsa «Unir piezas».');
+    const destino = lista[0], otros = new Set(lista.slice(1)), et = estado.etiquetas, cambios = [];
+    for (let f = 0; f < et.length; f++) if (otros.has(et[f])) { cambios.push(f, et[f]); et[f] = destino; }
+    const prof = [...otros].filter(L => estado.prof.has(L)).map(L => [L, estado.prof.get(L)]);
+    for (const L of otros) estado.prof.delete(L);
+    (estado.uniones ||= []).push({ cambios, destino, prof, marcadas: lista });
+    if (ctx.enVista) ctx.cerrarVista(false);
+    marcar([destino]); estado.herr = null; estado.version = (estado.version || 0) + 1; estado.cambios = true;
+    colorear(null); pintarChips(); ctx.abrirVista();
+    status(`${lista.length} colores unidos en «Objeto ${destino + 1}». Pulsa «Separar» cuando esté listo, o «Deshacer» para volver a separarlos.`);
+  }
+  // «Deshacer» con la separación abierta: revierte la última unión de colores (solo las caras que no se repintaron).
+  function deshacerUnion() {
+    const u = estado?.uniones?.pop(); if (!u) return false;
+    if (ctx.enVista) ctx.cerrarVista(false);
+    const et = estado.etiquetas;
+    for (let k = 0; k < u.cambios.length; k += 2) if (et[u.cambios[k]] === u.destino) et[u.cambios[k]] = u.cambios[k + 1];
+    for (const [L, D] of u.prof) estado.prof.set(L, D);
+    marcar(u.marcadas.filter(L => et.includes(L))); estado.herr = null; estado.version = (estado.version || 0) + 1;
+    colorear(null); pintarChips(); ctx.abrirVista();
+    status('Unión de colores deshecha.');
+    return true;
   }
   function herramienta(h) {
     if (!estado) return;
@@ -321,7 +356,7 @@ export function setupSeparacionInteligente(ctx) {
   }
   q('.si-agregar').onclick = () => herramienta('agregar');
   q('.si-quitar').onclick = () => herramienta('quitar');
-  q('.si-nueva').onclick = () => { if (!estado) return; estado.activa = estado.total++; estado.herr = null; pintarChips(); status(`Objeto ${estado.activa + 1}: pulsa «Agregar» y pinta sobre el modelo las zonas que van en esta pieza.`); };
+  q('.si-nueva').onclick = () => { if (!estado) return; marcar([estado.total++]); estado.herr = null; pintarChips(); status(`Objeto ${estado.activa + 1}: pulsa «Agregar» y pinta sobre el modelo las zonas que van en esta pieza.`); };
   q('.si-cancelar').onclick = () => { salir(); status('Separación inteligente cancelada; el modelo no cambió.'); };
   q('.si-separar').onclick = () => ejecutar();
 
@@ -365,10 +400,10 @@ export function setupSeparacionInteligente(ctx) {
   // La pieza que se está trabajando se ve con su color; las demás quedan apagadas.
   function colorear(caras) {
     const a = estado.vista.geometry.getAttribute('color'), arr = a.array, lista = caras || estado.etiquetas.keys();
-    const sel = estado.activa != null && estado.activa >= 0 ? estado.activa : null;
+    const sel = new Set(marcadas());
     for (const f of lista) {
       const e = estado.etiquetas[f]; tmp.setHex(colorDe(e)).convertSRGBToLinear();
-      if (sel !== null && e !== sel) { const l = .2126 * tmp.r + .7152 * tmp.g + .0722 * tmp.b; tmp.setRGB(l, l, l).lerp(APAGADO, .55); }
+      if (sel.size && !sel.has(e)) { const l = .2126 * tmp.r + .7152 * tmp.g + .0722 * tmp.b; tmp.setRGB(l, l, l).lerp(APAGADO, .55); }
       for (let k = 0; k < 3; k++) { arr[9 * f + 3 * k] = tmp.r; arr[9 * f + 3 * k + 1] = tmp.g; arr[9 * f + 3 * k + 2] = tmp.b; }
     }
     a.needsUpdate = true;
@@ -717,7 +752,7 @@ export function setupSeparacionInteligente(ctx) {
     const p = proponer(m, topo, claves, conTextura ? { maxPiezas: 16, minima: .01, fijo } : {});
     if (conTextura) suavizarClaves(p.etiquetas, topo, 20);
     const b = new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(m.pos, 3));
-    estado = { version: 0, cachePartes: null, prof: new Map(), target, m, topo, cent: centroides(m), inv, mat, etiquetas: p.etiquetas, total: Math.max(p.total, 1), activa: p.total > 1 ? null : 0, diag: b.getSize(new THREE.Vector3()).length(), geo: target.geometry };
+    estado = { version: 0, cachePartes: null, prof: new Map(), marcadas: null, target, m, topo, cent: centroides(m), inv, mat, etiquetas: p.etiquetas, total: Math.max(p.total, 1), activa: p.total > 1 ? null : 0, diag: b.getSize(new THREE.Vector3()).length(), geo: target.geometry };
     target.visible = false; ctx.onActivo?.(true); atenuar(target);
     barra.querySelectorAll('button').forEach(x => x.disabled = false);
     crearVista(); aplicarModo(); pintarChips(); ctx.registrarVista(vistaSep);
@@ -757,7 +792,7 @@ export function setupSeparacionInteligente(ctx) {
   }
   $('hInteligente')?.addEventListener('click', iniciar);
   window.addEventListener('cajon-abierto', e => { if (e.detail) salir(); });
-  const api = { iniciar, salir, get activo() { return !!estado; }, get estado() { return estado; }, separarAhora: ejecutar };
+  const api = { iniciar, salir, get activo() { return !!estado; }, get estado() { return estado; }, separarAhora: ejecutar, unirColores, deshacerUnion };
   window.bisturiInteligente = api;
   return api;
 }
