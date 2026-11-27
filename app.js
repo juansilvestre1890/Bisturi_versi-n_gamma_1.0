@@ -26,7 +26,7 @@ import {recoverBedLayout,assertBedLayoutRoundTrip} from './bed-project-roundtrip
 import {bedViewTransition,captureBedPlacementState} from './bed-view-switch.js';
 import {sliceMeshByWorldPlane} from './plane-cut.js';
 import {setupCortePlano} from './corte-plano.js?v=20261121a';
-import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261126c';
+import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261127a';
 import {setupBisturiMagnetico} from './bisturi-magnetico.js?v=20261117a';
 import {setupBisturiCurvo,setupBisturiCuna} from './bisturi-curvo.js?v=20261123b';
 import {setupBisturi} from './bisturi-herramientas.js?v=20261123c';
@@ -47,7 +47,7 @@ import {classifyImportedMesh} from './import-diagnostics.js';
 import {buildGeneralReport} from './general-report.js';
 import {chooseModelBundle,resourceName} from './model-bundle.js';
 import {prepareSmallHoleRepair} from './mesh-repair.js';
-import {repararMalla} from './reparar-malla.js?v=20261108p';
+import {repararMalla} from './reparar-malla.js?v=20261127b';
 import {transferBetweenBeds,restoreDragPlacement,validateUniqueBedAssignments,validateFullBedBounds} from './bed-view-integrity.js';
 import {planAutomaticBedLayout} from './bed-auto-layout.js';
 import {convexHull,convexFootprintsOverlap,convexFootprintsDistance,rectangleFootprintDistance} from './bed-footprint.js';
@@ -703,7 +703,7 @@ function download(data,name,mime){
 const SIMP_DESDE=Infinity,SIMP_TOLERANCIA=.0005,SIMP_MINIMO=80000;
 let trabajadorSimp=null,simpId=0;
 function simplificarGeometria(geo,objetivo,alAvanzar){
- trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261126c',import.meta.url),{type:'module'});
+ trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261127a',import.meta.url),{type:'module'});
  const id=++simpId,pos=geo.attributes.position,col=geo.attributes.color;
  const P=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){P[3*i]=pos.getX(i);P[3*i+1]=pos.getY(i);P[3*i+2]=pos.getZ(i)}
  let C=null;if(col){C=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){C[3*i]=col.getX(i);C[3*i+1]=col.getY(i);C[3*i+2]=col.getZ(i)}}
@@ -2005,9 +2005,9 @@ function revisarPiezas(lista,origen){
         for(const it of malas){
           if(!meshes.includes(it.m))continue;
           try{
-            const r=await repararMalla(THREE,it.m.geometry,{progreso:t=>{p.textContent=`${it.m.name}: ${t}`}});
+            const r=await repararMalla(THREE,it.m.geometry,{rellenar:true,progreso:t=>{p.textContent=`${it.m.name}: ${t}`}});
             const despues=analyzeMeshGeometry(r.geometry,{tolerance:1e-6,maxTriangles:4000000,degenerateEdges:true}),nd=despues.boundary+despues.nonManifold+despues.winding;
-            if(nd<it.n){if(!guardado){save();guardado=true}it.m.geometry=r.geometry;surfaceSelections.delete(it.m.uuid);lineas.push(`${it.m.name}: ${it.n} problema(s) → ${nd}.`+(despues.nonManifold?` Quedan ${despues.nonManifold} arista(s) compartida(s); el laminador suele resolverlas.`:''))}
+            if(nd<it.n){if(!guardado){save();guardado=true}it.m.geometry=r.geometry;surfaceSelections.delete(it.m.uuid);lineas.push(`${it.m.name}: ${it.n} problema(s) → ${nd}.`+(r.informe.relleno?.rellenadas?` Se rellenaron por dentro ${r.informe.relleno.rellenadas} parte(s) (cubito de ${r.informe.relleno.h.toFixed(2)} mm).`:'')+(despues.nonManifold?` Quedan ${despues.nonManifold} arista(s) compartida(s); el laminador suele resolverlas.`:''))}
             else{r.geometry.dispose();lineas.push(`${it.m.name}: no se pudo mejorar (${it.n} problema(s)).`)}
           }catch(e){console.error(e);lineas.push(`${it.m.name}: no se pudo reparar (${e.message}).`)}
         }
@@ -2059,7 +2059,7 @@ async function previewRepair(){
       const antes=analyzeMeshGeometry(m.geometry,{tolerance:1e-6,maxTriangles:4000000,degenerateEdges:true});
       if(antes.level!=='unknown'&&!antes.boundary&&!antes.nonManifold&&!antes.winding&&!antes.degenerate&&!antes.invalid){lineas.push(`${m.name}: ya estaba bien.`);continue}
       const prefijo=lista.length>1?`Pieza ${i+1} de ${lista.length}: `:'';
-      const r=await repararMalla(THREE,m.geometry,{progreso:t=>{panel.textContent=prefijo+t;status('Reparando: '+t)}});
+      const r=await repararMalla(THREE,m.geometry,{rellenar:true,progreso:t=>{panel.textContent=prefijo+t;status('Reparando: '+t)}});
       const despues=analyzeMeshGeometry(r.geometry,{tolerance:1e-6,maxTriangles:4000000,degenerateEdges:true});
       const fallos=q=>q.level==='unknown'?null:q.boundary+q.nonManifold+q.winding;
       const fa=fallos(antes),fd=fallos(despues);
@@ -2070,6 +2070,7 @@ async function previewRepair(){
       if(I.grietas)partes.push(`${I.grietas} grieta(s) cosida(s)`);
       if(I.repetidos)partes.push(`${I.repetidos} triángulo(s) repetido(s) quitado(s)`);
       if(I.degenerados)partes.push(`${I.degenerados} triángulo(s) degenerado(s) quitado(s)`);
+      if(I.relleno?.rellenadas)partes.push(`${I.relleno.rellenadas} parte(s) rellenada(s) por dentro (cubito de ${I.relleno.h.toFixed(2)} mm)`);
       if(antes.winding&&!despues.winding)partes.push('caras orientadas hacia fuera');
       lineas.push(`${m.name}: ${partes.join(', ')||'limpieza de la malla'}. Problemas: ${fa??'?'} → ${fd??'?'}.`+(I.sinCerrar?` ${I.sinCerrar} parte(s) con aristas compartidas por más de dos caras no se pudieron cerrar.`:''));
       if(r.bordes.length){const o=new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(r.bordes,3)),new THREE.LineBasicMaterial({color:0xffd76b,depthTest:false}));o.renderOrder=40;m.add(o);(repairOutline||(repairOutline=[])).push(o);}
@@ -3050,6 +3051,13 @@ async function restarIncrustadas(lista){
   for(let i=0;i<datos.length;i++)for(let j=i+1;j<datos.length;j++){const A=datos[i],B=datos[j];if(!toca(A,B)||comparten(A,B))continue;
     const [S,L]=A.vol<B.vol?[A,B]:[B,A];if(estaMetida(S.t,L.t,diag)){if(!restar.has(L))restar.set(L,[]);restar.get(L).push(S)}}
   if(!restar.size)return;
+  // Solo se abre el hueco si las dos piezas son sólidos cerrados: si no, la resta fallaría igual
+  // (y en mallas grandes tardaría minutos en descubrirlo).
+  const cerradas=new Map(),cerrada=d=>{if(!cerradas.has(d)){let ok=false;try{const q=analyzeMeshGeometry(d.m.geometry,{tolerance:1e-6,maxTriangles:4000000});ok=q.level!=='unknown'&&!(q.boundary+q.nonManifold+q.winding)}catch(e){}cerradas.set(d,ok)}return cerradas.get(d)};
+  let saltados=0;
+  for(const [L,l2] of [...restar]){if(!cerrada(L)){saltados+=l2.length;restar.delete(L);continue}const quedan=l2.filter(cerrada);saltados+=l2.length-quedan.length;if(quedan.length)restar.set(L,quedan);else restar.delete(L)}
+  if(!restar.size){status(`Separación hecha: ${lista.length} pieza(s). No se abrieron huecos de piezas metidas: ${saltados===1?'la pieza':'las piezas'} no ${saltados===1?'es un sólido cerrado':'son sólidos cerrados'} (usa «Reparar malla» si los necesitas).`);return}
+  const totalHuecos=[...restar.values()].reduce((s,l)=>s+l.length,0);let nHueco=0;
   status('Abriendo el hueco de las piezas metidas dentro de otras…');
   const csg=await loadCSG(),ev=new csg.Evaluator();ev.attributes=['position'];ev.useGroups=true;
   const soldar=src=>{const p=src.attributes.position,ix=src.index,n=ix?ix.count:p.count,mapa=new Map(),pos=[],idx=new Uint32Array(n);
@@ -3065,10 +3073,10 @@ async function restarIncrustadas(lista){
     // de una en una; si una resta deja defectos se prueba con la pieza un pelo más grande o corrida,
     // y si aun así no sale limpia, esa pieza se salta (la malla nunca queda dañada)
     let geo=L.m.geometry,mat=mats,alguna=false;
-    for(const S of lista2){let ok=null;
+    for(const S of lista2){let ok=null;nHueco++;status(`Abriendo huecos de piezas metidas: ${nHueco} de ${totalHuecos}…`);await new Promise(r=>setTimeout(r,0));
       // variantes: tal cual y luego movida, girada o agrandada en centésimas de milímetro (no se nota al imprimir)
       let sem=7;const az=()=>((sem=(sem*16807)%2147483647)/2147483647)*2-1;
-      const variantes=[[1,0,0]];for(let k=1;k<12;k++)variantes.push([1+.0002+.0006*Math.abs(az()),.008*az(),.0003*az()]);
+      const variantes=[[1,0,0]];for(let k=1;k<4;k++)variantes.push([1+.0002+.0006*Math.abs(az()),.008*az(),.0003*az()]);
       for(const [esc,dx,giro] of variantes){
         const gS=soldar(S.m.geometry);if(esc!==1||dx||giro){gS.computeBoundingBox();const c=gS.boundingBox.getCenter(new THREE.Vector3());gS.translate(-c.x,-c.y,-c.z);gS.scale(esc,esc,esc);gS.rotateX(giro);gS.rotateY(-giro*.7);gS.rotateZ(giro*.4);gS.translate(c.x+dx,c.y-dx*.6,c.z+dx*.3)}
         const a=new csg.Brush(soldar(geo),mat),b=new csg.Brush(gS,principal);a.updateMatrixWorld(true);b.updateMatrixWorld(true);
@@ -3082,8 +3090,9 @@ async function restarIncrustadas(lista){
     geo.computeVertexNormals();geo.computeBoundingBox();L.m.geometry=geo;L.m.material=mat;originalMaterials.set(L.m.uuid,mat);hechos++;
   }
   applyVisualState();updateList();updateStats();
-  if(hechos)status(`Separación hecha: ${lista.length} pieza(s). ${hechos===1?'Una pieza quedó':hechos+' piezas quedaron'} con el hueco de las piezas que tenía metidas.${fallos?' '+(fallos===1?'Un hueco no se pudo abrir':fallos+' huecos no se pudieron abrir')+' sin dañar la malla.':''}`);
-  else if(fallos)status(`Separación hecha: ${lista.length} pieza(s). No se pudo abrir el hueco de las piezas metidas sin dañar la malla; quedaron como estaban.`);
+  const nota=saltados?` ${saltados===1?'Un hueco se saltó':saltados+' huecos se saltaron'} porque la pieza no es un sólido cerrado.`:'';
+  if(hechos)status(`Separación hecha: ${lista.length} pieza(s). ${hechos===1?'Una pieza quedó':hechos+' piezas quedaron'} con el hueco de las piezas que tenía metidas.${fallos?' '+(fallos===1?'Un hueco no se pudo abrir':fallos+' huecos no se pudieron abrir')+' sin dañar la malla.':''}${nota}`);
+  else if(fallos)status(`Separación hecha: ${lista.length} pieza(s). No se pudo abrir el hueco de las piezas metidas sin dañar la malla; quedaron como estaban.${nota}`);
 }
 setupSeparacionInteligente(ctxIntel);
 setupBisturiMagnetico(Object.assign(Object.create(ctxIntel),{vistaPorCorte,aplicar:(t,p,n)=>ctxIntel.aplicar(t,p,n),revisar:l=>revisarPiezas(l,'corte')}));
