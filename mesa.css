@@ -410,3 +410,8 @@ body.con-mesa .mobile-dock,body.con-mesa .mobile-sheet-backdrop{display:none!imp
 .bisturi-barra.bisturi-edicion{left:12px;top:58px;transform:none;max-width:calc(100% - 150px);justify-content:flex-start}
 .bisturi-barra.bisturi-edicion .bisturi-info{text-align:left}
 .escena-vista:fullscreen .bisturi-barra.bisturi-edicion{left:72px}
+.si-ojo{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;margin:-4px -4px -4px 2px;border-radius:6px;color:#9fd8ff;cursor:pointer}
+.si-ojo svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.si-ojo:hover{background:#ffffff1a}
+.si-ojo.oculto{color:#ff8a8a}
+.si-chip.si-oculta{opacity:.6}

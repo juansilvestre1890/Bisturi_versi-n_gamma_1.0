@@ -289,7 +289,13 @@ export function setupSeparacionInteligente(ctx) {
       if (!usadas.has(i) && i !== estado.activa) continue;
       const b = document.createElement('button'); b.type = 'button'; b.className = 'si-chip' + (marcadas().includes(i) ? ' activo' : '');
       const sw = document.createElement('span'); sw.className = 'si-muestra'; sw.style.background = '#' + colorDe(i).toString(16).padStart(6, '0');
-      b.append(sw, `Objeto ${i + 1}`); b.onclick = () => elegir(i);
+      const oculta = estado.ocultas.has(i);
+      const ojo = document.createElement('span'); ojo.className = 'si-ojo' + (oculta ? ' oculto' : ''); ojo.setAttribute('role', 'button');
+      ojo.title = oculta ? 'Mostrar' : 'Ocultar'; ojo.setAttribute('aria-label', (oculta ? 'Mostrar' : 'Ocultar') + ` Objeto ${i + 1}`);
+      ojo.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>' + (oculta ? '<path d="M4 4l16 16"/>' : '') + '</svg>';
+      ojo.onclick = ev => { ev.stopPropagation(); alternarOculta(i); };
+      if (oculta) b.classList.add('si-oculta');
+      b.append(sw, `Objeto ${i + 1}`, ojo); b.onclick = () => tocarChip(i);
       host.append(b);
     }
     q('.si-agregar').classList.toggle('activo', estado.herr === 'agregar');
@@ -308,13 +314,19 @@ export function setupSeparacionInteligente(ctx) {
   // Colores marcados (pueden ser varios). «Agregar» y «Quitar» trabajan con uno solo: la pieza activa.
   const marcadas = () => estado.marcadas || (estado.activa !== null && estado.activa >= 0 ? [estado.activa] : []);
   function marcar(lista) { estado.marcadas = lista; estado.activa = lista.length === 1 ? lista[0] : null; }
-  // Tocar un color elige solo ese; con el modo «Unir» encendido, cada toque marca o desmarca un color más.
-  // Sin nada marcado, arrastrar gira la vista.
-  function elegir(i) {
+  // Tocar un color elige solo ese. Con el modo «Unir» encendido, un toque marca un color más y
+  // dos toques seguidos lo desmarcan. Sin nada marcado, arrastrar gira la vista.
+  let chipAnt = null;
+  function tocarChip(i) {
+    const ahora = performance.now(), doble = !!chipAnt && chipAnt.i === i && ahora - chipAnt.t < 400;
+    chipAnt = doble ? null : { i, t: ahora };
+    elegir(i, doble);
+  }
+  function elegir(i, doble = false) {
     if (!estado) return;
     // Al elegir otro color el pincel queda apagado: «Agregar» o «Quitar» se activan a mano.
     let lista;
-    if (estado.uniendo) { lista = marcadas().slice(); const k = lista.indexOf(i); if (k >= 0) lista.splice(k, 1); else lista.push(i); }
+    if (estado.uniendo) { const ya = marcadas(); lista = doble ? ya.filter(x => x !== i) : ya.includes(i) ? ya.slice() : [...ya, i]; }
     else lista = estado.activa === i ? [] : [i];
     marcar(lista); estado.herr = null; pintarChips();
     // Con el pincel apagado la demostración sigue a la vista (si está marcada): se puede ajustar
@@ -323,6 +335,26 @@ export function setupSeparacionInteligente(ctx) {
     if (estado.uniendo) return status(lista.length > 1 ? `${lista.length} colores marcados: pulsa «Unir (${lista.length})» para juntarlos en «Objeto ${lista[0] + 1}».` : lista.length ? `Toca los otros colores que quieres unir a «Objeto ${lista[0] + 1}».` : 'Toca los colores que quieres unir.');
     if (estado.activa === null) return;
     status(`Objeto ${estado.activa + 1}: pulsa «Agregar» para pintar zonas en esta pieza o «Quitar» para sacarlas.`);
+  }
+  // Ojo de cada color: oculta o muestra esa zona en la vista (no cambia lo que se va a separar).
+  function alternarOculta(i) {
+    if (!estado) return;
+    if (estado.ocultas.has(i)) estado.ocultas.delete(i); else estado.ocultas.add(i);
+    aplicarOcultas(); pintarChips();
+    status(estado.ocultas.has(i) ? `«Objeto ${i + 1}» oculto en la vista; se separa igual. Toca el ojo para mostrarlo.` : `«Objeto ${i + 1}» visible.`);
+  }
+  function aplicarOcultas() {
+    if (!estado) return;
+    const g = estado.vista.geometry, ocultas = estado.ocultas, et = estado.etiquetas;
+    if (!ocultas.size) { if (g.index) g.setIndex(null); }
+    else {
+      let n = 0; for (let f = 0; f < et.length; f++) if (!ocultas.has(et[f])) n++;
+      const ix = new Uint32Array(n * 3); let k = 0;
+      for (let f = 0; f < et.length; f++) if (!ocultas.has(et[f])) { ix[k++] = 3 * f; ix[k++] = 3 * f + 1; ix[k++] = 3 * f + 2; }
+      g.setIndex(new THREE.BufferAttribute(ix, 1));
+    }
+    for (const p of partesVista || []) p.malla.visible = !ocultas.has(p.etiqueta);
+    if (estado.vista.userData.siMalla) { quitarMalla(estado.vista); aplicarModo(); }
   }
   // Botón «Unir»: el primer toque abre el modo de unir (la pieza elegida queda como la primera);
   // con dos o más colores marcados, el segundo toque los junta en el primero que se marcó.
@@ -415,7 +447,7 @@ export function setupSeparacionInteligente(ctx) {
       if (malla && !m.userData.siMalla) {
         const g = m.geometry, n = g.getAttribute('position').count / 3;
         const lineas = new THREE.LineSegments(n > 600000 ? new THREE.EdgesGeometry(g, 20) : new THREE.WireframeGeometry(g), matAristas);
-        const pg = new THREE.BufferGeometry(); pg.setAttribute('position', g.getAttribute('position'));
+        const pg = new THREE.BufferGeometry(); pg.setAttribute('position', g.getAttribute('position')); if (g.index) pg.setIndex(g.index);
         const puntos = new THREE.Points(pg, matVertices);
         for (const o of [lineas, puntos]) { o.raycast = () => {}; o.renderOrder = 6; }
         m.add(lineas, puntos); m.userData.siMalla = { lineas, puntos };
@@ -434,6 +466,7 @@ export function setupSeparacionInteligente(ctx) {
       for (let k = 0; k < 3; k++) { arr[9 * f + 3 * k] = tmp.r; arr[9 * f + 3 * k + 1] = tmp.g; arr[9 * f + 3 * k + 2] = tmp.b; }
     }
     a.needsUpdate = true;
+    if (estado.ocultas?.size) aplicarOcultas();
   }
   function coloresPlenos() {
     const n = estado.etiquetas.length, C = new Float32Array(n * 9);
@@ -485,7 +518,7 @@ export function setupSeparacionInteligente(ctx) {
           gg.computeBoundingBox(); i++;
           scene.add(malla); partesVista.push({ malla, d: new THREE.Vector3(), propio: true, etiqueta: p.etiqueta });
         }
-        distribuir(tam); estado.vista.visible = false; aplicarModo();
+        distribuir(tam); estado.vista.visible = false; aplicarModo(); aplicarOcultas();
         return true;
       }
       for (const [etiqueta, caras] of grupos) {
@@ -496,7 +529,7 @@ export function setupSeparacionInteligente(ctx) {
         gg.computeBoundingBox(); i++;
         scene.add(malla); partesVista.push({ malla, d: new THREE.Vector3(), etiqueta });
       }
-      distribuir(tam); estado.vista.visible = false; aplicarModo();
+      distribuir(tam); estado.vista.visible = false; aplicarModo(); aplicarOcultas();
       return true;
     },
     fijar(a) { for (const p of partesVista || []) p.malla.position.copy(p.d).multiplyScalar(a); },
@@ -512,7 +545,8 @@ export function setupSeparacionInteligente(ctx) {
   function golpe(e) {
     const r = lienzo.getBoundingClientRect(); ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
     ray.setFromCamera(ndc, camera);
-    const h = ray.intersectObject(estado.target, false)[0];
+    const hs = ray.intersectObject(estado.target, false), oc = estado.ocultas;
+    const h = hs.find(x => x.faceIndex != null && !(oc.size && estado.inv[x.faceIndex] >= 0 && oc.has(estado.etiquetas[estado.inv[x.faceIndex]])));
     if (!h || h.faceIndex == null) return null;
     const f = estado.inv[h.faceIndex]; return f >= 0 ? { f, punto: h.point, normal: h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : null } : null;
   }
@@ -537,8 +571,10 @@ export function setupSeparacionInteligente(ctx) {
     const radio = radioPincel(g.punto);
     const quitar = estado.herr === 'quitar', L = estado.activa;
     window.bisturiPincel?.mostrar(e, g.punto, radio, g.normal, quitar);
-    const cambiadas = quitar && L !== null ? pincelQuitar(estado.topo, estado.cent, estado.etiquetas, g.f, g.punto.toArray(), radio, L)
+    const antes = estado.ocultas.size ? estado.etiquetas.slice() : null;
+    let cambiadas = quitar && L !== null ? pincelQuitar(estado.topo, estado.cent, estado.etiquetas, g.f, g.punto.toArray(), radio, L)
       : pincel(estado.topo, estado.cent, estado.etiquetas, g.f, g.punto.toArray(), radio, quitar ? 0 : L);
+    if (antes) cambiadas = cambiadas.filter(f => { if (!estado.ocultas.has(antes[f])) return true; estado.etiquetas[f] = antes[f]; return false; });
     if (cambiadas.length) { colorear(cambiadas); estado.cambios = true; estado.version = (estado.version || 0) + 1; }
   }
   // Dos toques seguidos sobre una zona de la pieza elegida la deseleccionan entera: el primer toque
@@ -626,7 +662,7 @@ export function setupSeparacionInteligente(ctx) {
     if (ctx.enVista && partesVista) {
       const r = lienzo.getBoundingClientRect(); ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
       ray.setFromCamera(ndc, camera);
-      const hits = []; for (const p of partesVista) { p.malla.updateMatrixWorld(true); const h = []; THREE.Mesh.prototype.raycast.call(p.malla, ray, h); for (const x of h) hits.push({ d: x.distance, p }); }
+      const hits = []; for (const p of partesVista) { if (!p.malla.visible) continue; p.malla.updateMatrixWorld(true); const h = []; THREE.Mesh.prototype.raycast.call(p.malla, ray, h); for (const x of h) hits.push({ d: x.distance, p }); }
       hits.sort((a, b) => a.d - b.d); return hits.length ? hits[0].p.etiqueta : null;
     }
     const g = golpe(e); return g ? estado.etiquetas[g.f] : null;
@@ -639,6 +675,13 @@ export function setupSeparacionInteligente(ctx) {
     const ini = toqueIni; toqueIni = null;
     if (!estado || !ini || ini.id !== e.pointerId || pintando()) return;
     if (e.timeStamp - ini.t > 300 || Math.hypot(e.clientX - ini.x, e.clientY - ini.y) > 8) { toqueAnt = null; return; }
+    if (estado.uniendo) {
+      // Modo «Unir»: un toque marca la pieza; dos toques seguidos la desmarcan.
+      const ant = toqueAnt, doble = !!ant && e.timeStamp - ant.t < 400 && Math.hypot(e.clientX - ant.x, e.clientY - ant.y) < 30;
+      toqueAnt = doble ? null : { x: e.clientX, y: e.clientY, t: e.timeStamp };
+      const L = etiquetaEn(e); if (L != null) elegir(L, doble);
+      return;
+    }
     const ant = toqueAnt; toqueAnt = { x: e.clientX, y: e.clientY, t: e.timeStamp };
     if (!ant || e.timeStamp - ant.t > 400 || Math.hypot(e.clientX - ant.x, e.clientY - ant.y) > 30) return;
     toqueAnt = null;
@@ -779,7 +822,7 @@ export function setupSeparacionInteligente(ctx) {
     const p = proponer(m, topo, claves, conTextura ? { maxPiezas: 16, minima: .01, fijo } : {});
     if (conTextura) suavizarClaves(p.etiquetas, topo, 20);
     const b = new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(m.pos, 3));
-    estado = { version: 0, cachePartes: null, prof: new Map(), marcadas: null, target, m, topo, cent: centroides(m), inv, mat, etiquetas: p.etiquetas, total: Math.max(p.total, 1), activa: p.total > 1 ? null : 0, diag: b.getSize(new THREE.Vector3()).length(), geo: target.geometry };
+    estado = { version: 0, cachePartes: null, prof: new Map(), marcadas: null, ocultas: new Set(), target, m, topo, cent: centroides(m), inv, mat, etiquetas: p.etiquetas, total: Math.max(p.total, 1), activa: p.total > 1 ? null : 0, diag: b.getSize(new THREE.Vector3()).length(), geo: target.geometry };
     target.visible = false; ctx.onActivo?.(true); atenuar(target);
     barra.querySelectorAll('button').forEach(x => x.disabled = false);
     crearVista(); aplicarModo(); pintarChips(); ctx.registrarVista(vistaSep);
