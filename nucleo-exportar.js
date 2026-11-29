@@ -58,3 +58,28 @@ export function zip(archivos) {
   let o = 0; for (const x of todo) { salida.set(x, o); o += x.length; }
   return salida;
 }
+
+// ZIP con compresión «deflate» cuando el navegador la ofrece (CompressionStream); si no, sin comprimir.
+export async function zipComprimido(archivos) {
+  if (typeof CompressionStream === 'undefined') return zip(archivos);
+  const enc = new TextEncoder(), partes = [], central = [];
+  let desplaz = 0;
+  for (const { nombre, datos } of archivos) {
+    let comp;
+    try { comp = new Uint8Array(await new Response(new Blob([datos]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()); }
+    catch (e) { return zip(archivos); }
+    const n = enc.encode(nombre), crc = crc32(datos), loc = new DataView(new ArrayBuffer(30));
+    loc.setUint32(0, 0x04034b50, true); loc.setUint16(4, 20, true); loc.setUint16(6, 0x0800, true); loc.setUint16(8, 8, true);
+    loc.setUint32(14, crc, true); loc.setUint32(18, comp.length, true); loc.setUint32(22, datos.length, true); loc.setUint16(26, n.length, true);
+    partes.push(new Uint8Array(loc.buffer), n, comp);
+    const cen = new DataView(new ArrayBuffer(46));
+    cen.setUint32(0, 0x02014b50, true); cen.setUint16(4, 20, true); cen.setUint16(6, 20, true); cen.setUint16(8, 0x0800, true); cen.setUint16(10, 8, true);
+    cen.setUint32(16, crc, true); cen.setUint32(20, comp.length, true); cen.setUint32(24, datos.length, true); cen.setUint16(28, n.length, true); cen.setUint32(42, desplaz, true);
+    central.push(new Uint8Array(cen.buffer), n);
+    desplaz += 30 + n.length + comp.length;
+  }
+  const tamCentral = central.reduce((s, x) => s + x.length, 0), fin = new DataView(new ArrayBuffer(22));
+  fin.setUint32(0, 0x06054b50, true); fin.setUint16(8, archivos.length, true); fin.setUint16(10, archivos.length, true);
+  fin.setUint32(12, tamCentral, true); fin.setUint32(16, desplaz, true);
+  return new Blob([...partes, ...central, new Uint8Array(fin.buffer)], { type: 'model/3mf' });
+}
