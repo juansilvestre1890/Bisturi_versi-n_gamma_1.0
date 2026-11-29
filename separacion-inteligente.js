@@ -180,13 +180,15 @@ export function setupSeparacionInteligente(ctx) {
   barra.className = 'si-barra'; barra.hidden = true;
   barra.innerHTML = `<div class="si-fila si-arriba"><div class="si-piezas" role="group" aria-label="Pieza activa"></div>
       <span class="si-fin"><button type="button" class="si-cancelar secondary">Cancelar</button>
-      <button type="button" class="si-separar">Separar</button></span></div>
+      <button type="button" class="si-separar">Separar</button></span>
+      <span class="si-menu-separar" hidden><button type="button" class="si-sep-este">Separar este</button><button type="button" class="si-sep-todo">Separar todo</button></span></div>
     <div class="si-fila">
       <button type="button" class="si-agregar" title="Pinta sobre el modelo para agregar zonas al color elegido">Agregar</button>
       <button type="button" class="si-quitar" title="Pinta sobre el modelo para quitar zonas (vuelven a «Objeto 1»)">Quitar</button>
       <button type="button" class="si-nueva">+ Nueva pieza</button>
       <button type="button" class="si-unir" title="Junta varios colores en uno solo">Unir</button>
       <button type="button" class="si-unir-cancelar secondary" hidden>Cancelar unión</button>
+      <button type="button" class="si-cortar" title="Usa las herramientas de corte de la barra de arriba sobre las piezas visibles">Cortar</button>
       <span class="si-tam"><button type="button" class="si-modo secondary" title="Toca para cambiar el modo del pincel">Pincel: Trozo</button><input type="range" min="4" max="150" step="1" value="30" title="Tamaño del pincel en pantalla" aria-label="Tamaño del pincel"></span>
     </div>`;
   caja.append(barra);
@@ -300,8 +302,10 @@ export function setupSeparacionInteligente(ctx) {
     }
     q('.si-agregar').classList.toggle('activo', estado.herr === 'agregar');
     q('.si-quitar').classList.toggle('activo', estado.herr === 'quitar');
-    q('.si-agregar').disabled = estado.activa === null || !!estado.uniendo;
-    q('.si-quitar').disabled = estado.activa === 0 || !!estado.uniendo;
+    q('.si-agregar').disabled = estado.activa === null || !!estado.uniendo || !!estado.cortando;
+    q('.si-quitar').disabled = estado.activa === 0 || !!estado.uniendo || !!estado.cortando;
+    q('.si-cortar').classList.toggle('activo', !!estado.cortando);
+    for (const c of ['.si-nueva', '.si-unir', '.si-modo']) q(c).disabled = !!estado.cortando;
     const n = marcadas().length, u = q('.si-unir');
     u.classList.toggle('activo', !!estado.uniendo);
     u.textContent = estado.uniendo && n ? `Unir (${n})` : 'Unir';
@@ -324,6 +328,7 @@ export function setupSeparacionInteligente(ctx) {
   }
   function elegir(i, doble = false) {
     if (!estado) return;
+    if (estado.cortando) salirCorte();
     // Al elegir otro color el pincel queda apagado: «Agregar» o «Quitar» se activan a mano.
     let lista;
     if (estado.uniendo) { const ya = marcadas(); lista = doble ? ya.filter(x => x !== i) : ya.includes(i) ? ya.slice() : [...ya, i]; }
@@ -422,7 +427,97 @@ export function setupSeparacionInteligente(ctx) {
   q('.si-unir-cancelar').onclick = () => cancelarUnion();
   q('.si-nueva').onclick = () => { if (!estado) return; estado.uniendo = false; marcar([estado.total++]); estado.herr = null; pintarChips(); status(`Objeto ${estado.activa + 1}: pulsa «Agregar» y pinta sobre el modelo las zonas que van en esta pieza.`); };
   q('.si-cancelar').onclick = () => { salir(); status('Separación inteligente cancelada; el modelo no cambió.'); };
-  q('.si-separar').onclick = () => ejecutar();
+  // «Separar»: dos formas, el objeto elegido o todo.
+  const menuSep = q('.si-menu-separar');
+  q('.si-separar').onclick = () => {
+    if (!estado) return;
+    menuSep.hidden = !menuSep.hidden;
+    q('.si-sep-este').disabled = estado.activa === null || estado.activa < 0;
+    q('.si-sep-este').textContent = estado.activa !== null && estado.activa >= 0 ? `Separar «Objeto ${estado.activa + 1}»` : 'Separar este (elige un objeto)';
+  };
+  q('.si-sep-este').onclick = () => { menuSep.hidden = true; ejecutar('este'); };
+  q('.si-sep-todo').onclick = () => { menuSep.hidden = true; ejecutar('todo'); };
+  q('.si-cortar').onclick = () => { if (!estado) return; if (estado.cortando) salirCorte(); else entrarCorte(); };
+  // ---------- «Cortar»: las herramientas de corte de la barra de arriba sobre las piezas visibles ----------
+  // La pieza que se está separando se ve tal cual (sin colores) y se puede cortar: el pedazo que sale es
+  // una pieza nueva con color propio, y lo que queda sigue en la Separación inteligente con sus colores.
+  function entrarCorte(callado = false) {
+    if (!estado) return;
+    if (ctx.enVista) ctx.cerrarVista(false);
+    ctx.soltarVista(vistaSep);
+    estado.cortando = true; estado.herr = null; estado.uniendo = false; modoPintar(false); window.bisturiPincel?.ocultar();
+    // La pieza real queda visible (las herramientas la cortan) y los colores se dibujan encima, un poco
+    // adelantados para que no parpadeen con ella.
+    estado.target.visible = true; estado.vista.visible = true; adelantarVista(true); quitarTenue(); barraProf.hidden = true;
+    estado.conocidas = new Set(ctx.meshes);
+    pintarChips(); barra.classList.add('si-cortando'); caja.style.setProperty('--alto-si', (barra.offsetHeight + 24) + 'px');
+    if (!callado) status('Cortar: elige una herramienta de corte arriba (plano, línea, curva, cuña…) y corta; los colores se conservan. Lo que cortes de esta pieza sale como pieza nueva; «Mover» la mueve. Toca «Cortar» otra vez o un color para volver a pintar.');
+  }
+  function adelantarVista(on) {
+    const mt = estado?.vista?.material; if (!mt) return;
+    mt.polygonOffset = on; mt.polygonOffsetFactor = on ? -2 : 0; mt.polygonOffsetUnits = on ? -2 : 0; mt.needsUpdate = true;
+  }
+  function salirCorte() {
+    if (!estado?.cortando) return;
+    window.dispatchEvent(new CustomEvent('cajon-abierto', { detail: null })); window.bisturiCortePlano?.activar?.(false);
+    estado.cortando = false; barra.classList.remove('si-cortando'); estado.target.visible = false; estado.vista.visible = true; adelantarVista(false); atenuar(estado.target);
+    ctx.registrarVista(vistaSep); pintarChips(); mostrarProfundidad();
+    status('De vuelta a pintar los colores.');
+  }
+  // Etiquetas de una malla anterior pasadas a otra (por cercanía de los centros de las caras, en el mundo).
+  function transferir(her, m, cent) {
+    const nf = m.tri.length / 3, et = new Int32Array(nf), cv = her.cent, n0 = cv.length / 3;
+    if (her.geo && her.geo === estado?.geo && her.etiquetas.length === nf) return Int32Array.from(her.etiquetas);
+    let mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < cv.length; i++) { const k = i % 3; if (cv[i] < mn[k]) mn[k] = cv[i]; if (cv[i] > mx[k]) mx[k] = cv[i]; }
+    const h = Math.max(1e-3, Math.hypot(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) / 150), clave = (x, y, z) => Math.floor((x - mn[0]) / h) + ',' + Math.floor((y - mn[1]) / h) + ',' + Math.floor((z - mn[2]) / h);
+    const rej = new Map(); for (let f = 0; f < n0; f++) { const k = clave(cv[3 * f], cv[3 * f + 1], cv[3 * f + 2]); let l = rej.get(k); if (!l) rej.set(k, l = []); l.push(f); }
+    for (let f = 0; f < nf; f++) {
+      const x = cent[3 * f], y = cent[3 * f + 1], z = cent[3 * f + 2], ix = Math.floor((x - mn[0]) / h), iy = Math.floor((y - mn[1]) / h), iz = Math.floor((z - mn[2]) / h);
+      let mejor = -1, bd = Infinity;
+      for (let r = 0; r <= 4 && mejor < 0; r++) for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) for (let c = -r; c <= r; c++) {
+        if (Math.max(Math.abs(a), Math.abs(b), Math.abs(c)) !== r) continue;
+        const l = rej.get((ix + a) + ',' + (iy + b) + ',' + (iz + c)); if (!l) continue;
+        for (const g of l) { const d = (cv[3 * g] - x) ** 2 + (cv[3 * g + 1] - y) ** 2 + (cv[3 * g + 2] - z) ** 2; if (d < bd) { bd = d; mejor = g; } }
+      }
+      let e = mejor >= 0 ? her.etiquetas[mejor] : her.base ?? 0; if (her.quitar != null && e === her.quitar) e = her.base ?? 0; et[f] = e;
+    }
+    return et;
+  }
+  // Estado guardado de cada pieza que fue objetivo (para Deshacer / Rehacer).
+  const guardados = new Map(); let cambiandoObjetivo = false;
+  const herenciaDe = () => ({ geo: estado.target.geometry, cent: estado.cent, etiquetas: Int32Array.from(estado.etiquetas), total: estado.total, prof: new Map(estado.prof), ocultas: new Set(estado.ocultas) });
+  const nCaras = m => { const g = m.geometry; return (g.index ? g.index.count : g.attributes.position.count) / 3; };
+  // Cuando cambian las piezas (un corte, Deshacer, Rehacer…) la Separación sigue con la pieza que corresponde.
+  let reintento = null;
+  window.addEventListener('bisturi-piezas', revisarObjetivo);
+  function revisarObjetivo() {
+    if (!estado || cambiandoObjetivo || estado.ocupado) return;
+    // Durante la vista previa de un corte se espera a que se confirme o se cancele.
+    if (ctx.enVista && estado.cortando) { clearTimeout(reintento); reintento = setTimeout(revisarObjetivo, 400); return; }
+    const metas = ctx.meshes;
+    if (metas.includes(estado.target) && estado.target.geometry === estado.geo) { if (estado.cortando) estado.conocidas = new Set(metas); return; }
+    const cortando = !!estado.cortando, nuevas = metas.filter(m => !estado.conocidas?.has(m));
+    guardados.set(estado.target, herenciaDe());
+    let obj = nuevas.find(m => guardados.get(m)?.geo === m.geometry), her = obj ? guardados.get(obj) : null;
+    cambiandoObjetivo = true;
+    try {
+      if (!obj) {
+        if (metas.includes(estado.target)) { obj = estado.target; her = { ...herenciaDe(), geo: null }; }
+        else {
+          const candidatas = nuevas.filter(m => m.visible);
+          if (!candidatas.length) { salir(); status('La pieza que estabas separando ya no está.'); return; }
+          obj = candidatas.reduce((a, b) => nCaras(b) > nCaras(a) ? b : a); her = { ...herenciaDe(), geo: null };
+          obj.name = estado.target.name; // lo que queda conserva el nombre de la pieza
+          // Los pedazos cortados de la pieza son piezas nuevas, con un color nuevo.
+          for (const m of candidatas) if (m !== obj) { const L = her.total++; ctx.pintarPieza?.(m, '#' + colorDe(L).toString(16).padStart(6, '0')); m.name = `Objeto ${L + 1}`; }
+          ctx.refrescarLista?.();
+        }
+      }
+      salir(); iniciar(obj, her); if (cortando) entrarCorte(true);
+      if (cortando && nuevas.length > 1) status('Corte hecho: el pedazo es una pieza nueva (puedes moverla con «Mover»). Sigue cortando o toca «Cortar» para volver a pintar.');
+    } finally { cambiandoObjetivo = false; }
+  }
 
   // ---------- vista previa coloreada ----------
   function crearVista() {
@@ -704,7 +799,7 @@ export function setupSeparacionInteligente(ctx) {
     const g = golpe(e); return g ? estado.etiquetas[g.f] : null;
   }
   caja.addEventListener('pointerdown', e => {
-    if (!estado || pintando() || e.target !== lienzo || dedos.size > 1 || e.button !== 0) { toqueIni = null; return; }
+    if (!estado || estado.cortando || pintando() || e.target !== lienzo || dedos.size > 1 || e.button !== 0) { toqueIni = null; return; }
     toqueIni = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp };
   }, { capture: true });
   caja.addEventListener('pointerup', e => {
@@ -801,7 +896,7 @@ export function setupSeparacionInteligente(ctx) {
     ctx.seleccionar?.(m); iniciar();
   }
   caja.addEventListener('pointerdown', e => {
-    toqueOtra = (eligiendo || (estado && !ctx.enVista)) && e.target === lienzo && e.button === 0 && dedos.size <= 1 ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp } : null;
+    toqueOtra = (eligiendo || (estado && !estado.cortando && !ctx.enVista)) && e.target === lienzo && e.button === 0 && dedos.size <= 1 ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp } : null;
   }, { capture: true });
   caja.addEventListener('pointerup', e => {
     const ini = toqueOtra; toqueOtra = null;
@@ -817,23 +912,37 @@ export function setupSeparacionInteligente(ctx) {
   }, { capture: true });
 
   // ---------- ciclo ----------
-  function iniciar() {
-    if (estado) { salir(); return; }
+  function iniciar(objetivo = null, her = null) {
+    if (estado && !her) { salir(); return; }
     if ((ctx.ocupadoSinVista || ctx.busy)()) return status('Vuelve a la vista ensamblada para usar la Separación inteligente.');
     if (eligiendo) { eligiendo = false; $('hInteligente')?.classList.remove('activo'); status('Separación inteligente cancelada.'); return; }
     const visibles = ctx.meshes.filter(x => x.visible && !x.userData.bisturiAlignmentPin);
-    const target = ctx.selected && ctx.meshes.includes(ctx.selected) && ctx.selected.visible ? ctx.selected : visibles.length === 1 ? visibles[0] : null;
+    const target = objetivo || (ctx.selected && ctx.meshes.includes(ctx.selected) && ctx.selected.visible ? ctx.selected : visibles.length === 1 ? visibles[0] : null);
     if (!target) {
       if (visibles.length > 1) { eligiendo = true; $('hInteligente')?.classList.add('activo'); return status('Separación inteligente: toca sobre el modelo la pieza que quieres separar.'); }
       return status(ctx.meshes.length ? 'Selecciona la pieza que quieres separar.' : 'Abre un modelo para usar la Separación inteligente.');
     }
-    window.dispatchEvent(new CustomEvent('cajon-abierto', { detail: null }));
+    if (!her) window.dispatchEvent(new CustomEvent('cajon-abierto', { detail: null }));
     target.updateWorldMatrix(true, false);
     const sopa = ctx.soupInFrame(target, target.matrixWorld), s = soldar(sopa, 1e-6), m = orientar(s.malla).malla, topo = topologia(m);
     const nT = sopa.length / 9, inv = new Int32Array(nT).fill(-1); s.origen.forEach((o, i) => { inv[o] = i; });
-    const claves0 = ctx.faceColorKeys(target.geometry, target), mats0 = ctx.faceMaterials(target.geometry);
-    const nf = m.tri.length / 3, claves = new Int32Array(nf), mat = new Int16Array(nf);
-    for (let f = 0; f < nf; f++) { claves[f] = claves0[s.origen[f]]; mat[f] = mats0[s.origen[f]] ?? 0; }
+    const mats0 = ctx.faceMaterials(target.geometry), nf = m.tri.length / 3, mat = new Int16Array(nf);
+    for (let f = 0; f < nf; f++) mat[f] = mats0[s.origen[f]] ?? 0;
+    const b0 = new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(m.pos, 3));
+    if (her) {
+      // Sigue una separación anterior (después de cortar o de «Separar este»): se conservan los colores.
+      const cent = centroides(m);
+      estado = { version: 0, cachePartes: null, prof: new Map(her.prof), marcadas: null, ocultas: new Set(her.ocultas), target, m, topo, cent, inv, mat, etiquetas: null, total: her.total, activa: null, diag: b0.getSize(new THREE.Vector3()).length(), geo: target.geometry };
+      estado.etiquetas = transferir(her, m, cent);
+      estado.conocidas = new Set(ctx.meshes);
+      target.visible = false; ctx.onActivo?.(true); atenuar(target);
+      barra.querySelectorAll('button').forEach(x => x.disabled = false);
+      crearVista(); aplicarModo(); pintarChips(); ctx.registrarVista(vistaSep);
+      barra.hidden = false; $('hInteligente')?.classList.add('activo');
+      return;
+    }
+    const claves0 = ctx.faceColorKeys(target.geometry, target), claves = new Int32Array(nf);
+    for (let f = 0; f < nf; f++) claves[f] = claves0[s.origen[f]];
     // Las caras que dejó un corte (paredes del hueco de una cuña o del bisturí) no son parte del dibujo:
     // toman el color de la pieza que las rodea, para que el corte no cambie la propuesta.
     const listaMat = [].concat(target.material), esTapa = f => !!listaMat[mat[f]]?.userData?.bisturiTapa;
@@ -859,6 +968,7 @@ export function setupSeparacionInteligente(ctx) {
     if (conTextura) suavizarClaves(p.etiquetas, topo, 20);
     const b = new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(m.pos, 3));
     estado = { version: 0, cachePartes: null, prof: new Map(), marcadas: null, ocultas: new Set(), target, m, topo, cent: centroides(m), inv, mat, etiquetas: p.etiquetas, total: Math.max(p.total, 1), activa: p.total > 1 ? null : 0, diag: b.getSize(new THREE.Vector3()).length(), geo: target.geometry };
+    estado.conocidas = new Set(ctx.meshes); guardados.clear();
     target.visible = false; ctx.onActivo?.(true); atenuar(target);
     barra.querySelectorAll('button').forEach(x => x.disabled = false);
     crearVista(); aplicarModo(); pintarChips(); ctx.registrarVista(vistaSep);
@@ -873,14 +983,18 @@ export function setupSeparacionInteligente(ctx) {
     quitarMalla(vista); scene.remove(vista); vista.geometry.dispose(); vista.material.dispose();
     if (ctx.meshes.includes(target)) target.visible = true;
     quitarTenue();
-    estado = null; trazo = null; orbit.enabled = true; modoPintar(false); window.bisturiPincel?.ocultar();
+    if (estado.cortando && ctx.meshes.includes(target)) target.visible = true;
+    barra.classList.remove('si-cortando');
+    estado = null; trazo = null; orbit.enabled = true; modoPintar(false); window.bisturiPincel?.ocultar(); menuSep.hidden = true;
     barra.hidden = true; barraProf.hidden = true; $('hInteligente')?.classList.remove('activo'); ctx.onActivo?.(false);
   }
-  async function ejecutar() {
+  async function ejecutar(modo = 'todo') {
     if (!estado || estado.ocupado) return;
+    if (estado.cortando) salirCorte();
     if (ctx.enVista) ctx.cerrarVista(false);
     const usadas = new Set(estado.etiquetas);
     if (usadas.size < 2) return status('Solo hay una pieza: pulsa «+ Nueva pieza» y pinta la zona que quieres separar.');
+    if (modo === 'este') return separarEste();
     if (!ctx.meshes.includes(estado.target) || estado.target.geometry !== estado.geo) { salir(); return status('La pieza cambió; vuelve a pulsar «Separación inteligente».'); }
     estado.ocupado = true; barra.querySelectorAll('button').forEach(x => x.disabled = true);
     // Reloj de arena mientras dura el corte (se deja pintar un fotograma antes del cálculo).
@@ -889,13 +1003,44 @@ export function setupSeparacionInteligente(ctx) {
       const partes = estado.cachePartes?.version === estado.version ? estado.cachePartes.partes : await separar(estado.m, estado.etiquetas, estado.mat, { ...opcionesCorte(), progreso: status });
       partes.sort((a, b) => a.etiqueta - b.etiqueta);
       const target = estado.target; salir();
-      ctx.aplicar(target, partes);
-      status(`Separación hecha: ${partes.length} pieza(s), «Objeto 1» a «Objeto ${partes.length}». Toca el nombre de una pieza en la lista para cambiarlo.`);
+      // Cada pieza se llama como su color en la barra («Objeto 3» es el color 3), también si antes se separó alguna con «Separar este».
+      ctx.aplicar(target, partes, i => `Objeto ${partes[i].etiqueta + 1}`);
+      status(`Separación hecha: ${partes.length} pieza(s), con el nombre de su color («Objeto …»). Toca el nombre de una pieza en la lista para cambiarlo.`);
     } catch (err) {
       console.error(err);
       if (estado) { estado.ocupado = false; barra.querySelectorAll('button').forEach(x => x.disabled = false); }
       status('No se pudo separar: ' + err.message + (/cerrado/.test(err.message) ? ' Usa «Reparar malla» y vuelve a intentarlo.' : ''));
       if (/cerrado/.test(err.message) && estado) { const t = estado.target; salir(); ctx.revisar?.([t]); }
+    } finally { window.bisturiEspera?.(false); }
+  }
+  // «Separar este»: solo el objeto elegido sale como pieza; el resto sigue en la Separación con sus colores.
+  async function separarEste() {
+    const A = estado.activa; if (A === null || A < 0) return status('Toca primero el objeto que quieres separar.');
+    const cuenta = new Map(); for (const e of estado.etiquetas) if (e !== A) cuenta.set(e, (cuenta.get(e) || 0) + 1);
+    if (!cuenta.size) return status('Ese objeto es toda la pieza: no hay nada que separar.');
+    const base = [...cuenta].sort((a, b) => b[1] - a[1])[0][0];
+    if (!ctx.meshes.includes(estado.target) || estado.target.geometry !== estado.geo) { salir(); return status('La pieza cambió; vuelve a pulsar «Separación inteligente».'); }
+    estado.ocupado = true; barra.querySelectorAll('button').forEach(x => x.disabled = true);
+    window.bisturiEspera?.(true, `Separando «Objeto ${A + 1}»…`); await new Promise(r => requestAnimationFrame(() => setTimeout(r, 30)));
+    try {
+      const et2 = Int32Array.from(estado.etiquetas, e => e === A ? A : base);
+      const partes = await separar(estado.m, et2, estado.mat, { ...opcionesCorte(), progreso: status });
+      partes.sort((a, b) => a.etiqueta - b.etiqueta);
+      const target = estado.target, nombre = target.name, her = { ...herenciaDe(), geo: null, quitar: A, base };
+      guardados.set(target, herenciaDe());
+      const antes = new Set(ctx.meshes);
+      cambiandoObjetivo = true;
+      try {
+        salir();
+        ctx.aplicar(target, partes, i => partes[i].etiqueta === A ? `Objeto ${A + 1}` : nombre);
+        const nuevas = ctx.meshes.filter(m => !antes.has(m)), resto = nuevas.find(m => m.name === nombre);
+        if (resto) iniciar(resto, her);
+      } finally { cambiandoObjetivo = false; }
+      status(`«Objeto ${A + 1}» separado: ya es una pieza (puedes moverla, cortarla u ocultarla). Sigue con el resto o pulsa «Separar».`);
+    } catch (err) {
+      console.error(err);
+      if (estado) { estado.ocupado = false; barra.querySelectorAll('button').forEach(x => x.disabled = false); }
+      status('No se pudo separar: ' + err.message + (/cerrado/.test(err.message) ? ' Usa «Reparar malla» y vuelve a intentarlo.' : ''));
     } finally { window.bisturiEspera?.(false); }
   }
   // El análisis de la pieza tarda en mallas grandes: primero se pinta el reloj de arena.
@@ -904,8 +1049,8 @@ export function setupSeparacionInteligente(ctx) {
     window.bisturiEspera?.(true, 'Analizando la pieza…');
     requestAnimationFrame(() => setTimeout(() => { try { iniciar(); } finally { window.bisturiEspera?.(false); } }, 30));
   });
-  window.addEventListener('cajon-abierto', e => { if (e.detail) salir(); });
-  const api = { iniciar, salir, get activo() { return !!estado; }, get estado() { return estado; }, separarAhora: ejecutar, deshacerUnion };
+  window.addEventListener('cajon-abierto', e => { if (e.detail && !(estado?.cortando && /^bisturi/.test(e.detail))) salir(); });
+  const api = { iniciar, salir, get activo() { return !!estado; }, get cortando() { return !!estado?.cortando; }, get estado() { return estado; }, separarAhora: ejecutar, separarEste, deshacerUnion, entrarCorte, salirCorte };
   window.bisturiInteligente = api;
   return api;
 }

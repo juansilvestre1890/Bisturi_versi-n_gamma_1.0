@@ -515,6 +515,10 @@ function montar() {
     const el = $('escenaVista');
     try { document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen?.(); } catch (_) {}
   };
+  // Botón «Demostración» de la barra de vistas: muestra u oculta la barra «Separar piezas / Demostración».
+  { const b = $('botonDemo'); let ver = false; try { ver = localStorage.getItem('bisturiVerDemo') === '1'; } catch (e) {}
+    const poner = v => { ver = v; document.body.classList.toggle('demo-oculta', !v); b?.classList.toggle('activa', v); b?.setAttribute('aria-pressed', String(v)); try { localStorage.setItem('bisturiVerDemo', v ? '1' : '0'); } catch (e) {} };
+    poner(ver); if (b) b.onclick = () => poner(!ver); }
   document.querySelectorAll('[data-vista]').forEach(b => b.onclick = () => {
     api()?.setView(b.dataset.vista);
     document.querySelectorAll('[data-vista]').forEach(x => x.classList.toggle('activa', x === b));

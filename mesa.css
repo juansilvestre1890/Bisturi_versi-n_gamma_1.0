@@ -437,3 +437,11 @@ body.con-mesa .mobile-dock,body.con-mesa .mobile-sheet-backdrop{display:none!imp
 .espera-reloj .espera-arena{fill:#ffb066;stroke:none}
 @keyframes reloj-gira{0%,40%{transform:rotate(0deg)}60%,100%{transform:rotate(180deg)}}
 @media (prefers-reduced-motion:reduce){.espera-reloj{animation-duration:4s}}
+body.demo-oculta #separador{display:none!important}
+.vistas .boton-demo{margin-left:auto}
+.si-menu-separar{display:flex;gap:6px;flex-wrap:wrap}
+.si-menu-separar[hidden]{display:none}
+.si-menu-separar button{padding:6px 12px}
+.si-barra .si-cortar.activo{background:#ff8a1f;color:#1b0e00;border-color:#ffb066}
+.escena-vista:has(.si-barra.si-cortando:not([hidden])) .cp-cortar{bottom:var(--alto-si,130px)}
+.escena-vista:has(.si-barra.si-cortando:not([hidden])) .separador{bottom:var(--alto-si,130px)}

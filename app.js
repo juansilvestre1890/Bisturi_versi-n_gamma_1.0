@@ -26,7 +26,7 @@ import {recoverBedLayout,assertBedLayoutRoundTrip} from './bed-project-roundtrip
 import {bedViewTransition,captureBedPlacementState} from './bed-view-switch.js';
 import {sliceMeshByWorldPlane} from './plane-cut.js';
 import {setupCortePlano} from './corte-plano.js?v=20261127c';
-import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261128h';
+import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261129b';
 import {setupBisturiMagnetico} from './bisturi-magnetico.js?v=20261117a';
 import {setupBisturiCurvo,setupBisturiCuna} from './bisturi-curvo.js?v=20261123b';
 import {setupBisturi} from './bisturi-herramientas.js?v=20261127c';
@@ -654,8 +654,8 @@ function colorPieza(m){const mats=Array.isArray(m.material)?m.material:[m.materi
 function nombreColor(hex){hex=hex.toLowerCase();const c=COLORES_IMPRESION.find(x=>x[1]===hex);return c?c[0]:hex.replace('#','')}
 // Pinta la pieza entera de un color (un solo material). La geometría nueva comparte los datos con la
 // anterior; «Deshacer» devuelve geometría y material.
-function pintarPiezaEntera(m,hex){
-  save();
+function pintarPiezaEntera(m,hex,{guardar=true,callado=false}={}){
+  if(guardar)save();
   const g0=m.geometry,g=new THREE.BufferGeometry();
   for(const [k,a] of Object.entries(g0.attributes))g.setAttribute(k,a);
   if(g0.index)g.setIndex(g0.index);
@@ -664,7 +664,7 @@ function pintarPiezaEntera(m,hex){
   g.boundingBox=g0.boundingBox;g.boundingSphere=g0.boundingSphere;
   const viejo=Array.isArray(m.material)?m.material[0]:m.material;
   m.geometry=g;m.material=new THREE.MeshStandardMaterial({color:new THREE.Color(hex),roughness:.6,metalness:0,side:viejo?.side??THREE.DoubleSide,name:nombreColor(hex)});
-  updateList();status(`«${m.name}» pintada de ${nombreColor(hex)}. Se exporta así en el 3MF con colores.`);
+  updateList();if(!callado)status(`«${m.name}» pintada de ${nombreColor(hex)}. Se exporta así en el 3MF con colores.`);
 }
 function abrirPaletaPieza(m,ancla){
   document.querySelector('.paleta-pieza')?.remove();
@@ -862,7 +862,7 @@ async function exportar3MFColores(){
   download(archivo,nombre,'model/3mf');
   status(`3MF con colores descargado: ${lista.length} pieza(s), ${colores.length} color(es). Al abrirlo en Bambu Studio, acepta usar los colores del archivo.`);
 }
-function updateList(){scheduleAcceleration();try{refrescarMarcasCortes()}catch(e){console.warn(e)}const host=$('pieces');host.replaceChildren();if(!meshes.length){host.textContent='Sin piezas cargadas.';return}meshes.forEach((m,i)=>{const row=document.createElement('div');row.className='piece'+(selected===m?' selected':'');const name=document.createElement('span');name.className='piece-name';name.textContent=`${i+1}. ${m.name}`;name.title=selected===m?'Toca para cambiar el nombre':'';name.onclick=()=>{if(selected===m)renombrar(m,name);else select(m)};const location=document.createElement('small');location.style.color='#a8c9df';location.textContent=' '+(beds.find(b=>b.items.includes(m.uuid))?.name||'Sin cama');const eye=document.createElement('button');eye.className='ojo'+(m.visible?'':' apagado');eye.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';eye.setAttribute('aria-label',m.visible?'Ocultar pieza':'Mostrar pieza');eye.title='Mostrar/ocultar';eye.onclick=()=>{save();m.visible=!m.visible;updateList();if(bedMode)updateBedStage()};const swatch=document.createElement('span');swatch.className='muestra';const mat0=Array.isArray(m.material)?m.material[0]:m.material;swatch.style.background='#'+(mat0?.color?.getHexString?.()||'8aa');swatch.setAttribute('role','button');swatch.title='Color de impresión: toca para pintar toda la pieza';swatch.onclick=e=>{e.stopPropagation();abrirPaletaPieza(m,swatch)};const more=document.createElement('button');more.className='mas';more.textContent='⋮';more.setAttribute('aria-label','Opciones de '+m.name);more.onclick=()=>{select(m);window.dispatchEvent(new Event('bisturi-menu-pieza'))};row.append(swatch,name,location,eye,more);host.append(row)})}
+function updateList(){setTimeout(()=>window.dispatchEvent(new CustomEvent('bisturi-piezas')),0);scheduleAcceleration();try{refrescarMarcasCortes()}catch(e){console.warn(e)}const host=$('pieces');host.replaceChildren();if(!meshes.length){host.textContent='Sin piezas cargadas.';return}meshes.forEach((m,i)=>{const row=document.createElement('div');row.className='piece'+(selected===m?' selected':'');const name=document.createElement('span');name.className='piece-name';name.textContent=`${i+1}. ${m.name}`;name.title=selected===m?'Toca para cambiar el nombre':'';name.onclick=()=>{if(selected===m)renombrar(m,name);else select(m)};const location=document.createElement('small');location.style.color='#a8c9df';location.textContent=' '+(beds.find(b=>b.items.includes(m.uuid))?.name||'Sin cama');const eye=document.createElement('button');eye.className='ojo'+(m.visible?'':' apagado');eye.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';eye.setAttribute('aria-label',m.visible?'Ocultar pieza':'Mostrar pieza');eye.title='Mostrar/ocultar';eye.onclick=()=>{save();m.visible=!m.visible;updateList();if(bedMode)updateBedStage()};const swatch=document.createElement('span');swatch.className='muestra';const mat0=Array.isArray(m.material)?m.material[0]:m.material;swatch.style.background='#'+(mat0?.color?.getHexString?.()||'8aa');swatch.setAttribute('role','button');swatch.title='Color de impresión: toca para pintar toda la pieza';swatch.onclick=e=>{e.stopPropagation();abrirPaletaPieza(m,swatch)};const more=document.createElement('button');more.className='mas';more.textContent='⋮';more.setAttribute('aria-label','Opciones de '+m.name);more.onclick=()=>{select(m);window.dispatchEvent(new Event('bisturi-menu-pieza'))};row.append(swatch,name,location,eye,more);host.append(row)})}
 // Doble toque con la herramienta Seleccionar: quita la selección de pieza.
 {let lastTap=null;let down=null;
 renderer.domElement.addEventListener('pointerdown',e=>{down=e.isPrimary?{x:e.clientX,y:e.clientY,t:performance.now()}:null;});
@@ -918,7 +918,7 @@ function download(data,name,mime){
 const SIMP_DESDE=Infinity,SIMP_TOLERANCIA=.0005,SIMP_MINIMO=80000;
 let trabajadorSimp=null,simpId=0;
 function simplificarGeometria(geo,objetivo,alAvanzar){
- trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261128h',import.meta.url),{type:'module'});
+ trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261129b',import.meta.url),{type:'module'});
  const id=++simpId,pos=geo.attributes.position,col=geo.attributes.color;
  const P=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){P[3*i]=pos.getX(i);P[3*i+1]=pos.getY(i);P[3*i+2]=pos.getZ(i)}
  let C=null;if(col){C=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){C[3*i]=col.getX(i);C[3*i+1]=col.getY(i);C[3*i+2]=col.getZ(i)}}
@@ -1041,11 +1041,11 @@ $('demoCactusBtn').onclick=()=>loadColorExample(sampleCactus,'Cactus','Ejemplo: 
 $('demoRocketBtn').onclick=()=>loadColorExample(sampleRocket,'Cohete','Ejemplo: cohete','Cohete con 5 colores (cuerpo, punta y aletas, ventanilla, tobera y llama). Prueba la Separación inteligente o la cuña en modo cilindro sobre la ventanilla.');$('demoPebbleBtn').onclick=loadPebbleExample;
 $('scaleBtn').onclick=()=>{if(!modelLoaded)return status('Primero carga un modelo.');const h=Number($('height').value);if(!Number.isFinite(h)||h<=0)return status('Introduce una altura válida en centímetros.');const box=new THREE.Box3().setFromObject(root),size=box.getSize(new THREE.Vector3());if(size.y<=0)return status('El modelo no tiene altura válida.');save();root.scale.multiplyScalar(h*10/size.y);fit();updateStats();status(`Altura ajustada proporcionalmente a ${h} cm (asumiendo unidades del modelo en mm).`)};
 document.querySelectorAll('.mode').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;document.querySelectorAll('.mode').forEach(x=>x.classList.toggle('active',x===b));updateStats();status('Modo '+mode+': las operaciones de segmentación se añadirán en próximas versiones.')});
-function setTool(t){if(t!=='Corte'&&!cambiandoCorte&&herramientaCorteActiva()){cambiandoCorte=true;try{if(cajonCorte)window.dispatchEvent(new CustomEvent('cajon-abierto',{detail:null}));if(window.bisturiInteligente?.activo)window.bisturiInteligente.salir();if(window.bisturiCortePlano?.activo)window.bisturiCortePlano.activar(false);}finally{cambiandoCorte=false}}if(t!=='Pincel')bisturiPincel.ocultar();if(surfaceSelector.busy())cancelSurfaceWork();if(bedMode){leaveBed();}tool=t;(transform.detach(),gizmoTarget=null);if(t==='Mover'&&selected&&!explode)attachGizmo(selected);if(t==='Mover'&&explode)status('Reúne las piezas antes de moverlas para conservar su posición real.');$('selectTool').classList.toggle('active',t==='Seleccionar');$('moveTool').classList.toggle('active',t==='Mover');$('brushTool').classList.toggle('active',t==='Pincel');$('wandTool').classList.toggle('active',t==='Varita');updateStats()}
+function setTool(t){if(t!=='Corte'&&!cambiandoCorte&&herramientaCorteActiva()){cambiandoCorte=true;try{if(cajonCorte)window.dispatchEvent(new CustomEvent('cajon-abierto',{detail:null}));if(window.bisturiInteligente?.activo&&!window.bisturiInteligente.cortando)window.bisturiInteligente.salir();if(window.bisturiCortePlano?.activo)window.bisturiCortePlano.activar(false);}finally{cambiandoCorte=false}}if(t!=='Pincel')bisturiPincel.ocultar();if(surfaceSelector.busy())cancelSurfaceWork();if(bedMode){leaveBed();}tool=t;(transform.detach(),gizmoTarget=null);if(t==='Mover'&&selected&&!explode)attachGizmo(selected);if(t==='Mover'&&explode)status('Reúne las piezas antes de moverlas para conservar su posición real.');$('selectTool').classList.toggle('active',t==='Seleccionar');$('moveTool').classList.toggle('active',t==='Mover');$('brushTool').classList.toggle('active',t==='Pincel');$('wandTool').classList.toggle('active',t==='Varita');updateStats()}
 // Herramientas de corte (bisturíes, cuña, corte por plano, Separación inteligente): mientras una está activa,
 // se apagan Seleccionar/Mover/Girar/Escalar (sin flechas en la pieza y sin que un toque cambie la selección).
 const HERR_CORTE=['bisturi','bisturiLibre','bisturiMagnetico','bisturiCurvo','bisturiCuna'];var cajonCorte=false,cambiandoCorte=false;
-function herramientaCorteActiva(){return cajonCorte||!!window.bisturiInteligente?.activo||!!window.bisturiCortePlano?.activo}
+function herramientaCorteActiva(){return cajonCorte||(!!window.bisturiInteligente?.activo&&!window.bisturiInteligente.cortando)||!!window.bisturiCortePlano?.activo}
 function sincronizarCorte(){if(cambiandoCorte)return;const on=herramientaCorteActiva();if(on&&tool!=='Corte'){cambiandoCorte=true;try{setTool('Corte')}finally{cambiandoCorte=false}}else if(!on&&tool==='Corte')setTool('Seleccionar');}
 window.addEventListener('cajon-abierto',e=>{cajonCorte=HERR_CORTE.includes(e.detail);setTimeout(sincronizarCorte,0)});
 $('selectTool').onclick=()=>setTool('Seleccionar');$('moveTool').onclick=()=>setTool('Mover');transform.addEventListener('mouseDown',()=>save());let statsQueued=false;
@@ -3267,7 +3267,7 @@ setupBisturi({THREE,scene,camera,renderer,orbit,root,status,detectFreeZone,apply
 setupCortePlano({THREE,scene,camera,renderer,orbit,TransformControls,status,vistaPorCorte,registrarVista:v=>{if(vistaHerr===v)return;if(vistaActiva)cerrarVista(false);vistaHerr=v;avisarVista(false)},soltarVista:v=>{if(vistaHerr!==v)return;if(vistaActiva)cerrarVista(false);vistaHerr=null;avisarVista(false)},cerrarVista,abrirVista,rehacerVista,get enVista(){return !!vistaActiva},get meshes(){return meshes},get selected(){return selected},busy:()=>bedMode||explode||xray,cutWithPlanes});
 const ctxIntel={THREE,scene,camera,renderer,orbit,TransformControls,status,get modoVista(){return modoVista()},ocupadoSinVista:()=>bedMode||explode,registrarVista:v=>{if(vistaHerr===v)return;if(vistaActiva)cerrarVista(false);vistaHerr=v;avisarVista(false)},soltarVista:v=>{if(vistaHerr!==v)return;if(vistaActiva)cerrarVista(false);vistaHerr=null;avisarVista(false)},cerrarVista,abrirVista,rehacerVista,get enVista(){return !!vistaActiva},soupInFrame,faceColorKeys,faceMaterials,
   get meshes(){return meshes},get selected(){return selected},seleccionar:m=>{selected=m;updateList()},busy:()=>bedMode||explode||xray,
-  revisar:l=>revisarPiezas(l,'corte'),
+  revisar:l=>revisarPiezas(l,'corte'),pintarPieza:(m,hex)=>pintarPiezaEntera(m,hex,{guardar:false,callado:true}),refrescarLista:()=>updateList(),
   onActivo:on=>{if(on){(transform.detach(),gizmoTarget=null);clearSurfaceOverlays()}setTimeout(sincronizarCorte,0)},
   aplicar(target,partes,nombre=i=>`Objeto ${i+1}`){
     save();(transform.detach(),gizmoTarget=null);target.updateWorldMatrix(true,false);
