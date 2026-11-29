@@ -26,7 +26,7 @@ import {recoverBedLayout,assertBedLayoutRoundTrip} from './bed-project-roundtrip
 import {bedViewTransition,captureBedPlacementState} from './bed-view-switch.js';
 import {sliceMeshByWorldPlane} from './plane-cut.js';
 import {setupCortePlano} from './corte-plano.js?v=20261127c';
-import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261127a';
+import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261128h';
 import {setupBisturiMagnetico} from './bisturi-magnetico.js?v=20261117a';
 import {setupBisturiCurvo,setupBisturiCuna} from './bisturi-curvo.js?v=20261123b';
 import {setupBisturi} from './bisturi-herramientas.js?v=20261127c';
@@ -616,7 +616,7 @@ function requireClosedResult(geometry,label){
   return r;
 }
 let avisoExport='';
-function status(t){if(avisoExport&&!/^Error/.test(t)&&/descargad|exportad|STL/.test(t)){t+=' '+avisoExport;avisoExport=''}$('status').textContent=t}
+function status(t){try{esperaPorAviso(t)}catch(e){}if(avisoExport&&!/^Error/.test(t)&&/descargad|exportad|STL/.test(t)){t+=' '+avisoExport;avisoExport=''}$('status').textContent=t}
 function snapshot(){return {items:meshes.map(m=>({m,g:m.geometry,mat:m.material,parent:m.parent,p:m.position.toArray(),r:m.rotation.toArray().slice(0,3),s:m.scale.toArray(),visible:m.visible})),beds:beds.map(b=>({...b,items:[...b.items],placements:structuredClone(b.placements)})),nextBedId,activeBed,selected:selected?.uuid||null,surfaces:[...surfaceSelections.entries()].map(([id,set])=>[id,[...set]]),surfaceTouches:[...lastSurfaceTouch.entries()],rootPosition:root.position.toArray(),rootScale:root.scale.toArray(),rootQuaternion:root.quaternion.toArray(),explode,xray,explodeOrigins:[...explodeOrigins.entries()].map(([id,v])=>[id,v.toArray()])}}
 function save(){undo.push(snapshot());if(undo.length>50)undo.shift();redo=[];dirty=true}
 function applyVisualState(){meshes.forEach(m=>{const mats=Array.isArray(m.material)?m.material:[m.material];mats.forEach(mat=>{if(!mat)return;mat.transparent=xray;mat.opacity=xray?.35:1;mat.depthWrite=!xray;mat.needsUpdate=true})});$('xrayBtn').classList.toggle('active',xray);$('explodeBtn').classList.toggle('active',explode)}
@@ -816,7 +816,7 @@ function barraRueda(on){
 {let ini=null;const cv=renderer.domElement;
  cv.addEventListener('pointerdown',e=>{ini=rueda?{x:e.clientX,y:e.clientY,t:performance.now()}:null},true);
  cv.addEventListener('pointerup',e=>{if(!rueda||!ini)return;const corto=performance.now()-ini.t<400&&Math.hypot(e.clientX-ini.x,e.clientY-ini.y)<8;ini=null;if(!corto)return;
-   e.stopImmediatePropagation();const hit=surfaceRaycast(e);if(!hit)return status('Toca justo sobre el borde que rodea el hueco.');try{analizarRueda(hit)}catch(err){console.error(err);status('No se pudo analizar esa parte: '+err.message)}},true);}
+   e.stopImmediatePropagation();const hit=surfaceRaycast(e);if(!hit)return status('Toca justo sobre el borde que rodea el hueco.');status('Buscando el hueco…');requestAnimationFrame(()=>setTimeout(()=>{try{analizarRueda(hit)}catch(err){console.error(err);status('No se pudo analizar esa parte: '+err.message)}},30))},true);}
 // ---------- 3MF con colores ----------
 // Un objeto por pieza visible, en su posición, con Z hacia arriba (como el STL). Cada triángulo lleva
 // el color de su material (grupo de color «m:colorgroup»), que Bambu Studio y otros laminadores leen.
@@ -918,7 +918,7 @@ function download(data,name,mime){
 const SIMP_DESDE=Infinity,SIMP_TOLERANCIA=.0005,SIMP_MINIMO=80000;
 let trabajadorSimp=null,simpId=0;
 function simplificarGeometria(geo,objetivo,alAvanzar){
- trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261127a',import.meta.url),{type:'module'});
+ trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261128h',import.meta.url),{type:'module'});
  const id=++simpId,pos=geo.attributes.position,col=geo.attributes.color;
  const P=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){P[3*i]=pos.getX(i);P[3*i+1]=pos.getY(i);P[3*i+2]=pos.getZ(i)}
  let C=null;if(col){C=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){C[3*i]=col.getX(i);C[3*i+1]=col.getY(i);C[3*i+2]=col.getZ(i)}}
@@ -2189,10 +2189,13 @@ function runMeshQuality(){
 $('qualityCheckBtn').onclick=runMeshQuality;
 // Revisión al importar y después de cada corte. Lo que no se puede usar se rechaza; si hay
 // errores reparables aparece una ventana con «Reparar malla».
+// El análisis se guarda por geometría: si la pieza no cambió, la siguiente revisión no lo repite.
+const analisisCache=new WeakMap();
 function problemasDe(mesh){
+  if(analisisCache.has(mesh.geometry))return analisisCache.get(mesh.geometry);
   const q=analyzeMeshGeometry(mesh.geometry,{tolerance:1e-6,maxTriangles:4000000,degenerateEdges:true});
-  if(q.level==='unknown')return null;
-  return {q,n:q.boundary+q.nonManifold+q.winding};
+  const r=q.level==='unknown'?null:{q,n:q.boundary+q.nonManifold+q.winding};
+  analisisCache.set(mesh.geometry,r);return r;
 }
 function ventana({titulo,texto,botones}){
   document.querySelector('.ventana-fondo')?.remove();
@@ -2216,7 +2219,8 @@ function revisarPiezas(lista,origen){
     botones:[
       {texto:'Reparar malla',accion:async(btn,{fondo,p,fila})=>{
         fila.querySelectorAll('button').forEach(b=>b.disabled=true);
-        let guardado=false;const lineas=[];
+        let guardado=false;const lineas=[];espera(true,'Reparando la malla…');await pintarEspera();
+        try{
         for(const it of malas){
           if(!meshes.includes(it.m))continue;
           try{
@@ -2226,6 +2230,7 @@ function revisarPiezas(lista,origen){
             else{r.geometry.dispose();lineas.push(`${it.m.name}: no se pudo mejorar (${it.n} problema(s)).`)}
           }catch(e){console.error(e);lineas.push(`${it.m.name}: no se pudo reparar (${e.message}).`)}
         }
+        }finally{espera(false)}
         if(guardado){clearSurfaceOverlays();scheduleAcceleration?.();updateStats();dirty=true}
         p.replaceChildren(...lineas.map(t=>{const l=document.createElement('p');l.textContent=t;return l}));
         fila.replaceChildren();const ok=document.createElement('button');ok.type='button';ok.textContent='Cerrar';ok.onclick=()=>fondo.remove();fila.append(ok);ok.focus();
@@ -3282,7 +3287,8 @@ const ctxIntel={THREE,scene,camera,renderer,orbit,TransformControls,status,get m
     selected=null;cutPair=[];syncResultButtons();dirty=true;refreshBeds();updateList();updateStats();applyVisualState?.();
     // Piezas metidas dentro de otras (modelos hechos con partes que se cruzan, como los de Tinkercad):
     // se restan de la pieza que las contiene para que esta quede con su hueco.
-    setTimeout(async()=>{try{await restarIncrustadas(nuevas)}catch(e){console.warn('Huecos:',e);status('Separación hecha, pero no se pudieron abrir los huecos de las piezas metidas: '+e.message)}revisarPiezas(nuevas,'corte')},0);
+    espera(true,'Revisando las piezas…');
+    setTimeout(async()=>{try{await pintarEspera();try{await restarIncrustadas(nuevas)}catch(e){console.warn('Huecos:',e);status('Separación hecha, pero no se pudieron abrir los huecos de las piezas metidas: '+e.message)}revisarPiezas(nuevas,'corte')}finally{espera(false)}},0);
   }};
 // ---- Huecos para piezas metidas dentro de otras (Separación inteligente) ----
 // Triángulos de una pieza en su propio espacio (todas las piezas de una separación comparten posición).
@@ -3291,6 +3297,29 @@ function trisDe(m){const g=m.geometry,p=g.attributes.position,ix=g.index,n=(ix?i
 function volumenTris(t){let v=0;for(let i=0;i<t.length;i+=9)v+=t[i]*(t[i+4]*t[i+8]-t[i+5]*t[i+7])-t[i+1]*(t[i+3]*t[i+8]-t[i+5]*t[i+6])+t[i+2]*(t[i+3]*t[i+7]-t[i+4]*t[i+6]);return Math.abs(v/6)}
 function cajaTris(t){const a=[Infinity,Infinity,Infinity],b=[-Infinity,-Infinity,-Infinity];for(let i=0;i<t.length;i++){const k=i%3;if(t[i]<a[k])a[k]=t[i];if(t[i]>b[k])b[k]=t[i]}return {a,b}}
 // ¿El punto está dentro del sólido? (cuenta cuántas caras cruza un rayo; impar = dentro)
+// Rayos en una dirección fija contra muchos triángulos: se reparten en una rejilla sobre el plano
+// perpendicular al rayo, y cada rayo solo prueba los triángulos de su casilla (mismo cálculo que dentroDe).
+function rayosRapidos(t,d){
+  const n=t.length/9,a=Math.abs(d[0])<.9?[1,0,0]:[0,1,0],u=[d[1]*a[2]-d[2]*a[1],d[2]*a[0]-d[0]*a[2],d[0]*a[1]-d[1]*a[0]],lu=Math.hypot(...u);u[0]/=lu;u[1]/=lu;u[2]/=lu;
+  const v=[d[1]*u[2]-d[2]*u[1],d[2]*u[0]-d[0]*u[2],d[0]*u[1]-d[1]*u[0]],pu=new Float32Array(3*n),pv=new Float32Array(3*n);
+  let u0=Infinity,u1=-Infinity,v0=Infinity,v1=-Infinity;
+  for(let f=0;f<n;f++)for(let k=0;k<3;k++){const i=9*f+3*k,x=t[i],y=t[i+1],z=t[i+2],a1=x*u[0]+y*u[1]+z*u[2],b1=x*v[0]+y*v[1]+z*v[2];pu[3*f+k]=a1;pv[3*f+k]=b1;if(a1<u0)u0=a1;if(a1>u1)u1=a1;if(b1<v0)v0=b1;if(b1>v1)v1=b1}
+  const G=Math.max(1,Math.min(512,Math.ceil(Math.sqrt(n/4)))),su=(u1-u0)/G||1,sv=(v1-v0)/G||1,cu=x=>Math.min(G-1,Math.max(0,Math.floor((x-u0)/su))),cv=x=>Math.min(G-1,Math.max(0,Math.floor((x-v0)/sv)));
+  const cuenta=new Uint32Array(G*G+1),rango=new Int32Array(4*n);
+  for(let f=0;f<n;f++){const a0=cu(Math.min(pu[3*f],pu[3*f+1],pu[3*f+2])),a1=cu(Math.max(pu[3*f],pu[3*f+1],pu[3*f+2])),b0=cv(Math.min(pv[3*f],pv[3*f+1],pv[3*f+2])),b1=cv(Math.max(pv[3*f],pv[3*f+1],pv[3*f+2]));
+    rango[4*f]=a0;rango[4*f+1]=a1;rango[4*f+2]=b0;rango[4*f+3]=b1;for(let b=b0;b<=b1;b++)for(let c=a0;c<=a1;c++)cuenta[b*G+c+1]++}
+  for(let i=1;i<cuenta.length;i++)cuenta[i]+=cuenta[i-1];
+  const lista=new Uint32Array(cuenta[G*G]),pos=cuenta.slice();
+  for(let f=0;f<n;f++)for(let b=rango[4*f+2];b<=rango[4*f+3];b++)for(let c=rango[4*f];c<=rango[4*f+1];c++)lista[pos[b*G+c]++]=f;
+  return q=>{const a1=q[0]*u[0]+q[1]*u[1]+q[2]*u[2],b1=q[0]*v[0]+q[1]*v[1]+q[2]*v[2];if(a1<u0||a1>u1||b1<v0||b1>v1)return false;
+    const id=cv(b1)*G+cu(a1);let c=0;
+    for(let s=cuenta[id];s<cuenta[id+1];s++){const i=9*lista[s],e1x=t[i+3]-t[i],e1y=t[i+4]-t[i+1],e1z=t[i+5]-t[i+2],e2x=t[i+6]-t[i],e2y=t[i+7]-t[i+1],e2z=t[i+8]-t[i+2];
+      const px=d[1]*e2z-d[2]*e2y,py=d[2]*e2x-d[0]*e2z,pz=d[0]*e2y-d[1]*e2x,det=e1x*px+e1y*py+e1z*pz;if(Math.abs(det)<1e-12)continue;
+      const inv=1/det,sx=q[0]-t[i],sy=q[1]-t[i+1],sz=q[2]-t[i+2],uu=(sx*px+sy*py+sz*pz)*inv;if(uu<0||uu>1)continue;
+      const qx=sy*e1z-sz*e1y,qy=sz*e1x-sx*e1z,qz=sx*e1y-sy*e1x,w=(d[0]*qx+d[1]*qy+d[2]*qz)*inv;if(w<0||uu+w>1)continue;
+      if((e2x*qx+e2y*qy+e2z*qz)*inv>0)c++}
+    return c%2===1}
+}
 function dentroDe(t,q,d){let c=0;
   for(let i=0;i<t.length;i+=9){const e1x=t[i+3]-t[i],e1y=t[i+4]-t[i+1],e1z=t[i+5]-t[i+2],e2x=t[i+6]-t[i],e2y=t[i+7]-t[i+1],e2z=t[i+8]-t[i+2];
     const px=d[1]*e2z-d[2]*e2y,py=d[2]*e2x-d[0]*e2z,pz=d[0]*e2y-d[1]*e2x,det=e1x*px+e1y*py+e1z*pz;if(Math.abs(det)<1e-12)continue;
@@ -3300,7 +3329,8 @@ function dentroDe(t,q,d){let c=0;
   return c%2===1}
 // ¿La pieza chica (ts) se mete dentro de la grande (tl)? Se prueban puntos de su superficie un poco
 // hacia su interior: si solo se tocan (como el tallo y el sombrero del hongo) esos puntos quedan fuera.
-function estaMetida(ts,tl,diag){
+function estaMetida(Sd,Ld,diag){
+  const ts=Sd.t,tl=Ld.t,rayos=Ld.rayos||(Ld.rayos=[0,1].map(k=>rayosRapidos(tl,[[.5774,.5773,.5775],[-.6,.48,.64]][k])));
   const n=ts.length/9,eps=Math.max(.02,diag*3e-4),dirs=[[.5774,.5773,.5775],[-.6,.48,.64]],cl=cajaTris(tl);
   // puntos repartidos por la superficie según el área (también en caras grandes, como las de una aleta)
   const area=new Float64Array(n);let A=0;
@@ -3312,7 +3342,7 @@ function estaMetida(ts,tl,diag){
     for(let k=0;k<cuantas;k++){let a=azar(),b=azar();if(a+b>1){a=1-a;b=1-b}
       const q=[ts[i]+a*ux+b*vx-nx*eps,ts[i+1]+a*uy+b*vy-ny*eps,ts[i+2]+a*uz+b*vz-nz*eps];total++;
       if(q[0]<cl.a[0]||q[1]<cl.a[1]||q[2]<cl.a[2]||q[0]>cl.b[0]||q[1]>cl.b[1]||q[2]>cl.b[2])continue;
-      if(dentroDe(tl,q,dirs[0])&&dentroDe(tl,q,dirs[1]))dentro++}}
+      if(rayos[0](q)&&rayos[1](q))dentro++}}
   return dentro>=Math.max(3,total*.01)}
 // Limpieza tras la resta (igual que en el bisturí): cose las grietas del booleano y se queda con la versión sin defectos.
 async function limpiarResta(geo){
@@ -3322,6 +3352,35 @@ async function limpiarResta(geo){
   if(mm){let g2=mejor;for(let k=0;k<3;k++){const g3=repararUnionesT(THREE,g2);if(g2!==mejor&&g2!==geo)g2.dispose();g2=g3}
     try{const r=await repararMalla(THREE,g2);prueba(r.geometry)}catch(e){console.warn(e)}prueba(g2)}
   return {geo:mejor,defectos:mm}}
+// ---------- Reloj de arena mientras se corta ----------
+// La animación es solo de CSS (giro con transform): el navegador la sigue moviendo aunque el cálculo
+// tenga ocupada la página. Se puede pedir varias veces; se quita cuando todos los que la pidieron terminan.
+let esperas=0,esperaAuto=false,ultimoAuto=0;
+// También sale solo cuando un aviso termina en «…» (trabajo en curso) y se quita con el siguiente
+// aviso que no lo hace. Si la página queda libre (sin trabajo) unos segundos, se quita igual.
+function esperaPorAviso(t){
+  const trabajando=/…\s*$/.test(t||'');
+  if(trabajando){esperaAuto=true;ultimoAuto=performance.now();mostrarEspera(t.replace(/^Reparando: /,''))}
+  else if(esperaAuto){esperaAuto=false;mostrarEspera()}
+}
+{let antes=performance.now(),libre=0;setInterval(()=>{const ahora=performance.now(),dt=ahora-antes;antes=ahora;
+  if(esperaAuto){libre=dt<900?libre+dt:0;if(libre>6000&&ahora-ultimoAuto>6000){esperaAuto=false;libre=0;mostrarEspera()}}else libre=0},500)}
+function espera(on,texto){
+  let el=document.getElementById('esperaCorte');
+  if(!el){el=document.createElement('div');el.id='esperaCorte';el.className='espera-corte';el.setAttribute('role','status');el.setAttribute('aria-live','polite');
+    el.innerHTML='<div class="espera-caja"><svg class="espera-reloj" viewBox="0 0 48 64" aria-hidden="true"><path d="M8 4h32M8 60h32" /><path d="M12 4c0 14 10 18 12 28-2 10-12 14-12 28h24c0-14-10-18-12-28 2-10 12-14 12-28z" class="espera-vidrio"/><path d="M16 14h16c-2 6-6 9-8 12-2-3-6-6-8-12z" class="espera-arena"/><path d="M15 56c2-7 6-9 9-10 3 1 7 3 9 10z" class="espera-arena"/></svg><span class="espera-texto"></span></div>';
+    ($('escenaVista')||document.body).append(el)}
+  esperas=Math.max(0,esperas+(on?1:-1));
+  mostrarEspera(on?texto:null);
+}
+function mostrarEspera(texto){
+  if(!document.getElementById('esperaCorte')){if(!esperaAuto)return;espera(true,texto);esperas--}
+  const el=document.getElementById('esperaCorte');
+  if(texto)el.querySelector('.espera-texto').textContent=texto;
+  el.hidden=!(esperas||esperaAuto);
+}
+window.bisturiEspera=espera;
+const pintarEspera=()=>new Promise(r=>requestAnimationFrame(()=>setTimeout(r,30)));
 async function restarIncrustadas(lista){
   if(lista.length<2)return;
   const datos=lista.map(m=>{const t=trisDe(m);return {m,t,vol:volumenTris(t),caja:cajaTris(t)}});
@@ -3330,26 +3389,27 @@ async function restarIncrustadas(lista){
   // Las piezas que salieron de cortar una misma malla comparten el borde del corte (vértices en el mismo
   // sitio): esas nunca se meten una en otra y no se comparan. Solo se miran las partes sueltas que se cruzan.
   const q=Math.max(1e-4,diag*1e-6),claves=t=>{const c=new Set();for(let i=0;i<t.length;i+=3)c.add(Math.round(t[i]/q)+','+Math.round(t[i+1]/q)+','+Math.round(t[i+2]/q));return c};
-  for(const d of datos)d.claves=claves(d.t);
-  const comparten=(A,B)=>{let n=0;const [a,b]=A.claves.size<B.claves.size?[A,B]:[B,A];for(const k of a.claves)if(b.claves.has(k)&&++n>=3)return true;return false};
+  const clavesDe=d=>d.claves||(d.claves=claves(d.t));
+  const comparten=(A,B)=>{let n=0;const ca=clavesDe(A),cb=clavesDe(B),[a,b]=ca.size<cb.size?[ca,cb]:[cb,ca];for(const k of a)if(b.has(k)&&++n>=3)return true;return false};
+  // Solo se abre el hueco si las dos piezas son sólidos cerrados: si no, la resta fallaría igual. Se mira
+  // primero (es lo barato) y solo en esos pares se busca si una está metida en la otra. El análisis de
+  // cada pieza queda guardado y la revisión de errores de después lo reutiliza.
+  const cerrada=d=>{if(d.cerrada===undefined){const r=problemasDe(d.m);d.cerrada=!!r&&!r.n}return d.cerrada};
   const restar=new Map();
-  for(let i=0;i<datos.length;i++)for(let j=i+1;j<datos.length;j++){const A=datos[i],B=datos[j];if(!toca(A,B)||comparten(A,B))continue;
-    const [S,L]=A.vol<B.vol?[A,B]:[B,A];if(estaMetida(S.t,L.t,diag)){if(!restar.has(L))restar.set(L,[]);restar.get(L).push(S)}}
+  for(let i=0;i<datos.length;i++)for(let j=i+1;j<datos.length;j++){const A=datos[i],B=datos[j];if(!toca(A,B))continue;
+    const [S,L]=A.vol<B.vol?[A,B]:[B,A];if(!cerrada(L)||!cerrada(S)||comparten(A,B))continue;
+    if(estaMetida(S,L,diag)){if(!restar.has(L))restar.set(L,[]);restar.get(L).push(S)}}
   if(!restar.size)return;
-  // Solo se abre el hueco si las dos piezas son sólidos cerrados: si no, la resta fallaría igual
-  // (y en mallas grandes tardaría minutos en descubrirlo).
-  const cerradas=new Map(),cerrada=d=>{if(!cerradas.has(d)){let ok=false;try{const q=analyzeMeshGeometry(d.m.geometry,{tolerance:1e-6,maxTriangles:4000000});ok=q.level!=='unknown'&&!(q.boundary+q.nonManifold+q.winding)}catch(e){}cerradas.set(d,ok)}return cerradas.get(d)};
-  let saltados=0;
-  for(const [L,l2] of [...restar]){if(!cerrada(L)){saltados+=l2.length;restar.delete(L);continue}const quedan=l2.filter(cerrada);saltados+=l2.length-quedan.length;if(quedan.length)restar.set(L,quedan);else restar.delete(L)}
-  if(!restar.size){status(`Separación hecha: ${lista.length} pieza(s). No se abrieron huecos de piezas metidas: ${saltados===1?'la pieza':'las piezas'} no ${saltados===1?'es un sólido cerrado':'son sólidos cerrados'} (usa «Reparar malla» si los necesitas).`);return}
-  const totalHuecos=[...restar.values()].reduce((s,l)=>s+l.length,0);let nHueco=0;
+  const totalHuecos=[...restar.values()].reduce((s,l)=>s+l.length,0);let nHueco=0,hechos=0,fallos=0;
+  espera(true,'Abriendo huecos de piezas metidas…');await pintarEspera();
+  try{
   status('Abriendo el hueco de las piezas metidas dentro de otras…');
   const csg=await loadCSG(),ev=new csg.Evaluator();ev.attributes=['position'];ev.useGroups=true;
   const soldar=src=>{const p=src.attributes.position,ix=src.index,n=ix?ix.count:p.count,mapa=new Map(),pos=[],idx=new Uint32Array(n);
     for(let i=0;i<n;i++){const v=ix?ix.getX(i):i,x=p.getX(v),y=p.getY(v),z=p.getZ(v),k=x+','+y+','+z;let j=mapa.get(k);if(j===undefined){j=pos.length/3;mapa.set(k,j);pos.push(x,y,z)}idx[i]=j}
     const o=new THREE.BufferGeometry();o.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));o.setIndex(new THREE.BufferAttribute(idx,1));
     if(src.groups.length)for(const gr of src.groups)o.addGroup(gr.start,gr.count,gr.materialIndex);else o.addGroup(0,n,0);return o};
-  let hechos=0,fallos=0;
+  
   for(const [L,lista2] of restar){
     const mats=Array.isArray(L.m.material)?L.m.material:[L.m.material];
     // las paredes del hueco son de la pieza que lo recibe: toman su color principal
@@ -3374,8 +3434,9 @@ async function restarIncrustadas(lista){
     if(!alguna)continue;
     geo.computeVertexNormals();geo.computeBoundingBox();L.m.geometry=geo;L.m.material=mat;originalMaterials.set(L.m.uuid,mat);hechos++;
   }
+  }finally{espera(false)}
   applyVisualState();updateList();updateStats();
-  const nota=saltados?` ${saltados===1?'Un hueco se saltó':saltados+' huecos se saltaron'} porque la pieza no es un sólido cerrado.`:'';
+  const nota='';
   if(hechos)status(`Separación hecha: ${lista.length} pieza(s). ${hechos===1?'Una pieza quedó':hechos+' piezas quedaron'} con el hueco de las piezas que tenía metidas.${fallos?' '+(fallos===1?'Un hueco no se pudo abrir':fallos+' huecos no se pudieron abrir')+' sin dañar la malla.':''}${nota}`);
   else if(fallos)status(`Separación hecha: ${lista.length} pieza(s). No se pudo abrir el hueco de las piezas metidas sin dañar la malla; quedaron como estaban.${nota}`);
 }

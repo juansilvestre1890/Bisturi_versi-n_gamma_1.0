@@ -248,6 +248,8 @@ body.con-mesa .mobile-dock,body.con-mesa .mobile-sheet-backdrop{display:none!imp
 .si-muestra{width:13px;height:13px;border-radius:4px;border:1px solid #fff8}
 .si-tam{margin:0!important;display:inline-flex;align-items:center;gap:6px;font-weight:800;color:#cfe3ff;font-size:13px}
 .si-tam input{width:72px;margin:0;height:auto}
+.si-tam .si-modo{padding:6px 10px;font-size:13px;white-space:nowrap}
+.si-tam .si-modo.activo{background:#2f6fd6;color:#fff;border-color:#7fb2ff}
 .si-separar{background:linear-gradient(180deg,#2fa0ff,#1663d6);color:#fff}
 .escena-vista:has(.si-barra:not([hidden])) .aviso{bottom:auto;top:76px}
 .escena-vista:fullscreen .regla{left:96px}
@@ -415,3 +417,23 @@ body.con-mesa .mobile-dock,body.con-mesa .mobile-sheet-backdrop{display:none!imp
 .si-ojo:hover{background:#ffffff1a}
 .si-ojo.oculto{color:#ff8a8a}
 .si-chip.si-oculta{opacity:.6}
+.lista-piezas .muestra{cursor:pointer}
+.paleta-pieza{position:fixed;z-index:80;display:grid;grid-template-columns:repeat(5,34px);gap:8px;padding:10px;border-radius:14px;background:#0f2442;border:1px solid #3b6ea8;box-shadow:0 12px 30px #000a}
+.paleta-pieza button{width:34px;height:34px;border-radius:8px;border:0;box-shadow:0 0 0 1px #ffffff55 inset;cursor:pointer;padding:0}
+.paleta-pieza button:hover{outline:2px solid #9fd8ff}
+.paleta-otro{grid-column:span 2;display:flex;align-items:center;gap:6px;color:#cfe6ff;font-size:13px;font-weight:700}
+.paleta-otro input{width:34px;height:34px;padding:0;border:0;background:none}
+.rueda-barra{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:9;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;width:min(760px,calc(100% - 24px));padding:10px 12px;border-radius:14px;background:#071631e6;border:1px solid #ff8a1f;box-shadow:0 12px 32px #0009;color:#dcecff;font-weight:700;font-size:14px}
+.rueda-barra .rueda-titulo{color:#ffb066}
+.rueda-barra label{display:flex;align-items:center;gap:6px;margin:0}
+.rueda-barra input[type=range]{width:140px;margin:0}
+.rueda-barra input[type=number]{width:64px;margin:0;padding:4px 6px}
+.rueda-barra button{padding:6px 14px;margin:0}
+.espera-corte{position:absolute;inset:0;z-index:30;display:grid;place-items:center;background:transparent;pointer-events:none}
+.espera-corte[hidden]{display:none}
+.espera-caja{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
+.espera-texto{color:#eaf5ff;font-weight:800;font-size:15px;text-shadow:0 1px 3px #000,0 0 8px #000c}
+.espera-reloj{width:66px;height:88px;filter:drop-shadow(0 2px 6px #000c);fill:none;stroke:#9fd8ff;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;will-change:transform;animation:reloj-gira 2s cubic-bezier(.65,0,.35,1) infinite}
+.espera-reloj .espera-arena{fill:#ffb066;stroke:none}
+@keyframes reloj-gira{0%,40%{transform:rotate(0deg)}60%,100%{transform:rotate(180deg)}}
+@media (prefers-reduced-motion:reduce){.espera-reloj{animation-duration:4s}}

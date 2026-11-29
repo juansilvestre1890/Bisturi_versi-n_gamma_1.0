@@ -187,7 +187,7 @@ export function setupSeparacionInteligente(ctx) {
       <button type="button" class="si-nueva">+ Nueva pieza</button>
       <button type="button" class="si-unir" title="Junta varios colores en uno solo">Unir</button>
       <button type="button" class="si-unir-cancelar secondary" hidden>Cancelar unión</button>
-      <label class="si-tam" title="Tamaño del pincel en pantalla">Pincel <input type="range" min="4" max="150" step="1" value="30"></label>
+      <span class="si-tam"><button type="button" class="si-modo secondary" title="Toca para cambiar el modo del pincel">Pincel: Trozo</button><input type="range" min="4" max="150" step="1" value="30" title="Tamaño del pincel en pantalla" aria-label="Tamaño del pincel"></span>
     </div>`;
   caja.append(barra);
   ['pointerdown', 'pointerup', 'pointermove', 'wheel'].forEach(t => barra.addEventListener(t, e => e.stopPropagation()));
@@ -413,6 +413,11 @@ export function setupSeparacionInteligente(ctx) {
   }
   q('.si-agregar').onclick = () => herramienta('agregar');
   q('.si-quitar').onclick = () => herramienta('quitar');
+  q('.si-modo').onclick = () => {
+    modoPieza = !modoPieza; q('.si-modo').textContent = modoPieza ? 'Pincel: Pieza' : 'Pincel: Trozo';
+    q('.si-modo').classList.toggle('activo', modoPieza);
+    status(modoPieza ? 'Pincel: Pieza — cada parte suelta que toques pasa entera a la pieza activa, sin corte. El cuerpo principal no se pasa.' : 'Pincel: Trozo — pinta solo la zona que tocas.');
+  };
   q('.si-unir').onclick = () => botonUnir();
   q('.si-unir-cancelar').onclick = () => cancelarUnion();
   q('.si-nueva').onclick = () => { if (!estado) return; estado.uniendo = false; marcar([estado.total++]); estado.herr = null; pintarChips(); status(`Objeto ${estado.activa + 1}: pulsa «Agregar» y pinta sobre el modelo las zonas que van en esta pieza.`); };
@@ -566,15 +571,46 @@ export function setupSeparacionInteligente(ctx) {
     return cambiadas;
   }
   const radioPincel = punto => { const px = Number(q('.si-tam input').value) || 30; return window.bisturiPincel?.radioMundo(punto, px) ?? estado.diag * px / 1000; };
+  // Modo del pincel: «Trozo» pinta solo lo que toca; «Pieza» pasa entera cada parte suelta que toca
+  // (sin corte). En modo «Pieza» la parte suelta más grande (el cuerpo) queda protegida.
+  let modoPieza = false;
+  function partesSueltas() {
+    if (!estado.comp) estado.comp = componentes(estado.m, estado.topo);
+    if (!estado.carasComp) {
+      const { id, n } = estado.comp, cuenta = new Uint32Array(n);
+      for (let f = 0; f < id.length; f++) cuenta[id[f]]++;
+      const caras = Array.from({ length: n }, (_, c) => new Uint32Array(cuenta[c])), k = new Uint32Array(n);
+      for (let f = 0; f < id.length; f++) caras[id[f]][k[id[f]]++] = f;
+      let mayor = 0; for (let c = 1; c < n; c++) if (cuenta[c] > cuenta[mayor]) mayor = c;
+      estado.carasComp = { caras, mayor };
+    }
+    return estado.carasComp;
+  }
+  function pintarPieza(g, cambiadas, antes, quitar, L) {
+    const et = estado.etiquetas;
+    for (const f of cambiadas) et[f] = antes[f];
+    const { caras, mayor } = partesSueltas(), id = estado.comp.id, tocadas = new Set([id[g.f]]);
+    for (const f of cambiadas) tocadas.add(id[f]);
+    tocadas.delete(mayor);
+    const nuevo = quitar ? 0 : L, salida = [];
+    for (const c of tocadas) for (const f of caras[c]) {
+      const e = et[f];
+      if (e === nuevo || estado.ocultas.has(e) || (quitar && e !== L)) continue;
+      et[f] = nuevo; salida.push(f);
+    }
+    if (id[g.f] === mayor && !salida.length && !estado.avisoCuerpo) { estado.avisoCuerpo = true; status('Pincel: Pieza no pasa el cuerpo principal entero. Para pintar un trozo del cuerpo, cambia a «Pincel: Trozo».'); }
+    return salida;
+  }
   function pintar(e) {
     const g = golpe(e); if (!g || !estado.herr) return;
     const radio = radioPincel(g.punto);
     const quitar = estado.herr === 'quitar', L = estado.activa;
     window.bisturiPincel?.mostrar(e, g.punto, radio, g.normal, quitar);
-    const antes = estado.ocultas.size ? estado.etiquetas.slice() : null;
+    const antes = estado.ocultas.size || modoPieza ? estado.etiquetas.slice() : null;
     let cambiadas = quitar && L !== null ? pincelQuitar(estado.topo, estado.cent, estado.etiquetas, g.f, g.punto.toArray(), radio, L)
       : pincel(estado.topo, estado.cent, estado.etiquetas, g.f, g.punto.toArray(), radio, quitar ? 0 : L);
-    if (antes) cambiadas = cambiadas.filter(f => { if (!estado.ocultas.has(antes[f])) return true; estado.etiquetas[f] = antes[f]; return false; });
+    if (modoPieza) cambiadas = pintarPieza(g, cambiadas, antes, quitar, L);
+    else if (antes) cambiadas = cambiadas.filter(f => { if (!estado.ocultas.has(antes[f])) return true; estado.etiquetas[f] = antes[f]; return false; });
     if (cambiadas.length) { colorear(cambiadas); estado.cambios = true; estado.version = (estado.version || 0) + 1; }
   }
   // Dos toques seguidos sobre una zona de la pieza elegida la deseleccionan entera: el primer toque
@@ -847,6 +883,8 @@ export function setupSeparacionInteligente(ctx) {
     if (usadas.size < 2) return status('Solo hay una pieza: pulsa «+ Nueva pieza» y pinta la zona que quieres separar.');
     if (!ctx.meshes.includes(estado.target) || estado.target.geometry !== estado.geo) { salir(); return status('La pieza cambió; vuelve a pulsar «Separación inteligente».'); }
     estado.ocupado = true; barra.querySelectorAll('button').forEach(x => x.disabled = true);
+    // Reloj de arena mientras dura el corte (se deja pintar un fotograma antes del cálculo).
+    window.bisturiEspera?.(true, 'Separando piezas…'); await new Promise(r => requestAnimationFrame(() => setTimeout(r, 30)));
     try {
       const partes = estado.cachePartes?.version === estado.version ? estado.cachePartes.partes : await separar(estado.m, estado.etiquetas, estado.mat, { ...opcionesCorte(), progreso: status });
       partes.sort((a, b) => a.etiqueta - b.etiqueta);
@@ -858,9 +896,14 @@ export function setupSeparacionInteligente(ctx) {
       if (estado) { estado.ocupado = false; barra.querySelectorAll('button').forEach(x => x.disabled = false); }
       status('No se pudo separar: ' + err.message + (/cerrado/.test(err.message) ? ' Usa «Reparar malla» y vuelve a intentarlo.' : ''));
       if (/cerrado/.test(err.message) && estado) { const t = estado.target; salir(); ctx.revisar?.([t]); }
-    }
+    } finally { window.bisturiEspera?.(false); }
   }
-  $('hInteligente')?.addEventListener('click', iniciar);
+  // El análisis de la pieza tarda en mallas grandes: primero se pinta el reloj de arena.
+  $('hInteligente')?.addEventListener('click', () => {
+    if (estado || eligiendo) return iniciar();
+    window.bisturiEspera?.(true, 'Analizando la pieza…');
+    requestAnimationFrame(() => setTimeout(() => { try { iniciar(); } finally { window.bisturiEspera?.(false); } }, 30));
+  });
   window.addEventListener('cajon-abierto', e => { if (e.detail) salir(); });
   const api = { iniciar, salir, get activo() { return !!estado; }, get estado() { return estado; }, separarAhora: ejecutar, deshacerUnion };
   window.bisturiInteligente = api;
