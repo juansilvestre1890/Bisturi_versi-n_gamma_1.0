@@ -66,7 +66,7 @@ import {MTLLoader} from 'https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm
 import {GLTFLoader} from 'https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/loaders/GLTFLoader.js/+esm';
 import {FBXLoader} from 'https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/loaders/FBXLoader.js/+esm';
 import {ThreeMFLoader} from 'https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/loaders/3MFLoader.js/+esm';
-import {zipComprimido} from './nucleo-exportar.js?v=20261128a';
+import {zipComprimido} from './nucleo-exportar.js?v=20261128d';
 import {STLExporter} from 'https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/exporters/STLExporter.js/+esm';
 const $=id=>document.getElementById(id),viewport=$('viewport');
 let csgPromise=null;
