@@ -25,11 +25,11 @@ import {assertRectangularVolumeChange} from './rectangular-connector.js';
 import {recoverBedLayout,assertBedLayoutRoundTrip} from './bed-project-roundtrip.js';
 import {bedViewTransition,captureBedPlacementState} from './bed-view-switch.js';
 import {sliceMeshByWorldPlane} from './plane-cut.js';
-import {setupCortePlano} from './corte-plano.js?v=20261121a';
+import {setupCortePlano} from './corte-plano.js?v=20261127c';
 import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261127a';
 import {setupBisturiMagnetico} from './bisturi-magnetico.js?v=20261117a';
 import {setupBisturiCurvo,setupBisturiCuna} from './bisturi-curvo.js?v=20261123b';
-import {setupBisturi} from './bisturi-herramientas.js?v=20261123c';
+import {setupBisturi} from './bisturi-herramientas.js?v=20261127c';
 import {repararUnionesT} from './mesh-tjunction.js?v=20261108o';
 import {cruzaCuadrado,pegarFuera} from './plano-finito.js?v=20261108p';
 import {detectarZona} from './bisturi-auto.js?v=20261108o';
@@ -66,6 +66,7 @@ import {MTLLoader} from 'https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm
 import {GLTFLoader} from 'https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/loaders/GLTFLoader.js/+esm';
 import {FBXLoader} from 'https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/loaders/FBXLoader.js/+esm';
 import {ThreeMFLoader} from 'https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/loaders/3MFLoader.js/+esm';
+import {zipComprimido} from './nucleo-exportar.js?v=20261128a';
 import {STLExporter} from 'https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/exporters/STLExporter.js/+esm';
 const $=id=>document.getElementById(id),viewport=$('viewport');
 let csgPromise=null;
@@ -616,10 +617,10 @@ function requireClosedResult(geometry,label){
 }
 let avisoExport='';
 function status(t){if(avisoExport&&!/^Error/.test(t)&&/descargad|exportad|STL/.test(t)){t+=' '+avisoExport;avisoExport=''}$('status').textContent=t}
-function snapshot(){return {items:meshes.map(m=>({m,g:m.geometry,parent:m.parent,p:m.position.toArray(),r:m.rotation.toArray().slice(0,3),s:m.scale.toArray(),visible:m.visible})),beds:beds.map(b=>({...b,items:[...b.items],placements:structuredClone(b.placements)})),nextBedId,activeBed,selected:selected?.uuid||null,surfaces:[...surfaceSelections.entries()].map(([id,set])=>[id,[...set]]),surfaceTouches:[...lastSurfaceTouch.entries()],rootPosition:root.position.toArray(),rootScale:root.scale.toArray(),rootQuaternion:root.quaternion.toArray(),explode,xray,explodeOrigins:[...explodeOrigins.entries()].map(([id,v])=>[id,v.toArray()])}}
+function snapshot(){return {items:meshes.map(m=>({m,g:m.geometry,mat:m.material,parent:m.parent,p:m.position.toArray(),r:m.rotation.toArray().slice(0,3),s:m.scale.toArray(),visible:m.visible})),beds:beds.map(b=>({...b,items:[...b.items],placements:structuredClone(b.placements)})),nextBedId,activeBed,selected:selected?.uuid||null,surfaces:[...surfaceSelections.entries()].map(([id,set])=>[id,[...set]]),surfaceTouches:[...lastSurfaceTouch.entries()],rootPosition:root.position.toArray(),rootScale:root.scale.toArray(),rootQuaternion:root.quaternion.toArray(),explode,xray,explodeOrigins:[...explodeOrigins.entries()].map(([id,v])=>[id,v.toArray()])}}
 function save(){undo.push(snapshot());if(undo.length>50)undo.shift();redo=[];dirty=true}
 function applyVisualState(){meshes.forEach(m=>{const mats=Array.isArray(m.material)?m.material:[m.material];mats.forEach(mat=>{if(!mat)return;mat.transparent=xray;mat.opacity=xray?.35:1;mat.depthWrite=!xray;mat.needsUpdate=true})});$('xrayBtn').classList.toggle('active',xray);$('explodeBtn').classList.toggle('active',explode)}
-function restore(s){clearSurfaceOverlays();disablePegTouch();pegCustomOffsets=null;pegAutoInfo=null;clearPegMarkers();touchPlaneActive=false;syncPlaneTouchUI();setGuide(false);cutPair=null;syncResultButtons();(transform.detach(),gizmoTarget=null);const desired=new Set(s.items.map(v=>v.m));for(const m of meshes)if(!desired.has(m))m.removeFromParent();meshes=s.items.map(v=>v.m);for(const v of s.items){if(v.m.parent!==v.parent)v.parent.add(v.m);v.m.geometry=v.g;v.m.position.fromArray(v.p);v.m.rotation.set(...v.r);v.m.scale.fromArray(v.s);v.m.visible=v.visible!==false}root.position.fromArray(s.rootPosition||[0,0,0]);root.scale.fromArray(s.rootScale||[1,1,1]);root.quaternion.fromArray(s.rootQuaternion||[0,0,0,1]);explode=!!s.explode;xray=!!s.xray;explodeOrigins=new Map((s.explodeOrigins||[]).map(([id,v])=>[id,new THREE.Vector3().fromArray(v)]));beds=s.beds.map(b=>({...b,items:[...b.items],placements:structuredClone(b.placements)}));nextBedId=s.nextBedId||Math.max(...beds.map(b=>b.id),0)+1;activeBed=beds.some(b=>b.id===s.activeBed)?s.activeBed:beds[0].id;selected=meshes.find(m=>m.uuid===s.selected)||null;modelLoaded=meshes.length>0;for(const [id,faces] of (s.surfaces||[])){const mesh=meshes.find(m=>m.uuid===id);if(mesh){surfaceSelections.set(id,new Set(faces));updateSurfaceOverlay(mesh)}}for(const [id,face] of (s.surfaceTouches||[]))if(surfaceSelections.get(id)?.has(face))lastSurfaceTouch.set(id,face);applyVisualState();refreshBeds();updateList();updateStats();if(bedMode)updateBedStage();if(selected&&tool==='Mover'&&!bedMode&&!explode)attachGizmo(selected);syncResultButtons()}
+function restore(s){clearSurfaceOverlays();disablePegTouch();pegCustomOffsets=null;pegAutoInfo=null;clearPegMarkers();touchPlaneActive=false;syncPlaneTouchUI();setGuide(false);cutPair=null;syncResultButtons();(transform.detach(),gizmoTarget=null);const desired=new Set(s.items.map(v=>v.m));for(const m of meshes)if(!desired.has(m))m.removeFromParent();meshes=s.items.map(v=>v.m);for(const v of s.items){if(v.m.parent!==v.parent)v.parent.add(v.m);v.m.geometry=v.g;if(v.mat)v.m.material=v.mat;v.m.position.fromArray(v.p);v.m.rotation.set(...v.r);v.m.scale.fromArray(v.s);v.m.visible=v.visible!==false}root.position.fromArray(s.rootPosition||[0,0,0]);root.scale.fromArray(s.rootScale||[1,1,1]);root.quaternion.fromArray(s.rootQuaternion||[0,0,0,1]);explode=!!s.explode;xray=!!s.xray;explodeOrigins=new Map((s.explodeOrigins||[]).map(([id,v])=>[id,new THREE.Vector3().fromArray(v)]));beds=s.beds.map(b=>({...b,items:[...b.items],placements:structuredClone(b.placements)}));nextBedId=s.nextBedId||Math.max(...beds.map(b=>b.id),0)+1;activeBed=beds.some(b=>b.id===s.activeBed)?s.activeBed:beds[0].id;selected=meshes.find(m=>m.uuid===s.selected)||null;modelLoaded=meshes.length>0;for(const [id,faces] of (s.surfaces||[])){const mesh=meshes.find(m=>m.uuid===id);if(mesh){surfaceSelections.set(id,new Set(faces));updateSurfaceOverlay(mesh)}}for(const [id,face] of (s.surfaceTouches||[]))if(surfaceSelections.get(id)?.has(face))lastSurfaceTouch.set(id,face);applyVisualState();refreshBeds();updateList();updateStats();if(bedMode)updateBedStage();if(selected&&tool==='Mover'&&!bedMode&&!explode)attachGizmo(selected);syncResultButtons()}
 function undoStep(){if(window.bisturiInteligente?.deshacerUnion?.())return;if(vistaActiva){cerrarVista(false);status('Vista previa cerrada; no se cortó nada.');return}if(!undo.length)return;redo.push(snapshot());restore(undo.pop());status('Acción deshecha.')}
 function redoStep(){if(vistaActiva)cerrarVista(false);if(!redo.length)return;undo.push(snapshot());restore(redo.pop());status('Acción rehecha.')}
 function clear(){if($('importDiagnosis'))$('importDiagnosis').textContent='Carga un modelo para comprobar sus mallas.';clearSurfaceOverlays();disablePegTouch();pegCustomOffsets=null;pegAutoInfo=null;clearPegMarkers();touchPlaneActive=false;syncPlaneTouchUI();setGuide(false);cutPair=null;syncResultButtons();leaveBed();(transform.detach(),gizmoTarget=null);root.clear();root.position.set(0,0,0);root.rotation.set(0,0,0);root.scale.set(1,1,1);meshes=[];selected=null;undo=[];redo=[];basePositions.clear();explodeOrigins.clear();originalMaterials.clear();modelLoaded=false;dirty=false;explode=false;xray=false;applyVisualState();updateList();updateStats();resetBeds()}
@@ -647,7 +648,221 @@ function renombrar(m,span){
   input.onblur=()=>fin(true);input.onclick=e=>e.stopPropagation();
   span.replaceWith(input);input.focus();input.select();
 }
-function updateList(){scheduleAcceleration();const host=$('pieces');host.replaceChildren();if(!meshes.length){host.textContent='Sin piezas cargadas.';return}meshes.forEach((m,i)=>{const row=document.createElement('div');row.className='piece'+(selected===m?' selected':'');const name=document.createElement('span');name.className='piece-name';name.textContent=`${i+1}. ${m.name}`;name.title=selected===m?'Toca para cambiar el nombre':'';name.onclick=()=>{if(selected===m)renombrar(m,name);else select(m)};const location=document.createElement('small');location.style.color='#a8c9df';location.textContent=' '+(beds.find(b=>b.items.includes(m.uuid))?.name||'Sin cama');const eye=document.createElement('button');eye.className='ojo'+(m.visible?'':' apagado');eye.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';eye.setAttribute('aria-label',m.visible?'Ocultar pieza':'Mostrar pieza');eye.title='Mostrar/ocultar';eye.onclick=()=>{save();m.visible=!m.visible;updateList();if(bedMode)updateBedStage()};const swatch=document.createElement('span');swatch.className='muestra';const mat0=Array.isArray(m.material)?m.material[0]:m.material;swatch.style.background='#'+(mat0?.color?.getHexString?.()||'8aa');const more=document.createElement('button');more.className='mas';more.textContent='⋮';more.setAttribute('aria-label','Opciones de '+m.name);more.onclick=()=>{select(m);window.dispatchEvent(new Event('bisturi-menu-pieza'))};row.append(swatch,name,location,eye,more);host.append(row)})}
+// ---------- Color de impresión de una pieza ----------
+const COLORES_IMPRESION=[['Blanco','#ffffff'],['Negro','#1d1d1f'],['Gris','#8c8f94'],['Rojo','#d7263d'],['Naranja','#f28c28'],['Amarillo','#f5d547'],['Verde','#3bb273'],['Azul','#2e6fd9'],['Celeste','#58b7f6'],['Morado','#7b4fc9'],['Rosa','#f27bb0'],['Marrón','#8b5a2b'],['Piel','#f2c6a0'],['Dorado','#c9a227']];
+function colorPieza(m){const mats=Array.isArray(m.material)?m.material:[m.material];const n=new Set(mats.filter(Boolean).map(x=>'#'+x.color?.getHexString?.()));return n.size===1?nombreColor([...n][0]):'varios_colores'}
+function nombreColor(hex){hex=hex.toLowerCase();const c=COLORES_IMPRESION.find(x=>x[1]===hex);return c?c[0]:hex.replace('#','')}
+// Pinta la pieza entera de un color (un solo material). La geometría nueva comparte los datos con la
+// anterior; «Deshacer» devuelve geometría y material.
+function pintarPiezaEntera(m,hex){
+  save();
+  const g0=m.geometry,g=new THREE.BufferGeometry();
+  for(const [k,a] of Object.entries(g0.attributes))g.setAttribute(k,a);
+  if(g0.index)g.setIndex(g0.index);
+  g.userData={...g0.userData};
+  const n=g0.index?g0.index.count:g0.attributes.position.count;g.addGroup(0,n,0);
+  g.boundingBox=g0.boundingBox;g.boundingSphere=g0.boundingSphere;
+  const viejo=Array.isArray(m.material)?m.material[0]:m.material;
+  m.geometry=g;m.material=new THREE.MeshStandardMaterial({color:new THREE.Color(hex),roughness:.6,metalness:0,side:viejo?.side??THREE.DoubleSide,name:nombreColor(hex)});
+  updateList();status(`«${m.name}» pintada de ${nombreColor(hex)}. Se exporta así en el 3MF con colores.`);
+}
+function abrirPaletaPieza(m,ancla){
+  document.querySelector('.paleta-pieza')?.remove();
+  const caja=document.createElement('div');caja.className='paleta-pieza';caja.setAttribute('role','dialog');caja.setAttribute('aria-label','Color de '+m.name);
+  for(const [nombre,hex] of COLORES_IMPRESION){const b=document.createElement('button');b.type='button';b.title=nombre;b.setAttribute('aria-label',nombre);b.style.background=hex;b.onclick=()=>{caja.remove();pintarPiezaEntera(m,hex)};caja.append(b)}
+  const otro=document.createElement('label');otro.className='paleta-otro';otro.title='Otro color';otro.textContent='Otro';const inp=document.createElement('input');inp.type='color';
+  const mat0=Array.isArray(m.material)?m.material[0]:m.material;inp.value='#'+(mat0?.color?.getHexString?.()||'58b7f6');
+  inp.onchange=()=>{caja.remove();pintarPiezaEntera(m,inp.value)};otro.append(inp);caja.append(otro);
+  document.body.append(caja);
+  const r=ancla.getBoundingClientRect();caja.style.left=Math.max(8,Math.min(innerWidth-caja.offsetWidth-8,r.left))+'px';caja.style.top=(r.bottom+6+caja.offsetHeight>innerHeight?Math.max(8,r.top-caja.offsetHeight-6):r.bottom+6)+'px';
+  const fuera=e=>{if(!caja.contains(e.target)){caja.remove();removeEventListener('pointerdown',fuera,true)}};
+  setTimeout(()=>addEventListener('pointerdown',fuera,true),0);
+}
+// ---------- Rellenar el hueco de una rueda o un marco ----------
+// Se toca la parte que rodea el hueco (neumático, llanta, marco…). Su dirección más delgada da el
+// plano; la parte se proyecta en ese plano, se «echa agua» desde fuera y todo lo que el agua no
+// alcanza (la parte y sus huecos) es la placa. La placa sigue la forma del hueco (redonda, cuadrada,
+// la que sea), se mete en el plano medio del marco y se recorta un poco por fuera para no asomar.
+let rueda=null;
+function ejesPrincipales(C){ // Jacobi 3×3: autovalores y autovectores (columnas) de una matriz simétrica
+  const a=C.map(r=>r.slice()),v=[[1,0,0],[0,1,0],[0,0,1]];
+  for(let it=0;it<50;it++){let p=0,q=1;if(Math.abs(a[0][2])>Math.abs(a[p][q]))q=2;if(Math.abs(a[1][2])>Math.abs(a[p][q])){p=1;q=2}
+    if(Math.abs(a[p][q])<1e-12)break;const th=(a[q][q]-a[p][p])/(2*a[p][q]),t=Math.sign(th||1)/(Math.abs(th)+Math.sqrt(th*th+1)),c=1/Math.sqrt(t*t+1),sn=t*c;
+    for(let k=0;k<3;k++){const x=a[k][p],y=a[k][q];a[k][p]=c*x-sn*y;a[k][q]=sn*x+c*y}for(let k=0;k<3;k++){const x=a[p][k],y=a[q][k];a[p][k]=c*x-sn*y;a[q][k]=sn*x+c*y}
+    for(let k=0;k<3;k++){const x=v[k][p],y=v[k][q];v[k][p]=c*x-sn*y;v[k][q]=sn*x+c*y}}
+  return [0,1,2].map(i=>({val:a[i][i],vec:new THREE.Vector3(v[0][i],v[1][i],v[2][i])})).sort((x,y)=>x.val-y.val);
+}
+const partesCache=new WeakMap();
+// Parte suelta (caras que comparten vértices) que contiene la cara tocada, en coordenadas locales.
+function parteSueltaDe(m,cara){
+  let c=partesCache.get(m.geometry);
+  if(!c){
+    const sopa=soupInFrame(m,new THREE.Matrix4()),w=soldarNucleo(sopa,1e-6),P=w.malla.pos,T=w.malla.tri,nv=P.length/3,par=new Int32Array(nv);for(let i=0;i<nv;i++)par[i]=i;
+    const raiz=x=>{while(par[x]!==x){par[x]=par[par[x]];x=par[x]}return x};
+    for(let f=0;f<T.length/3;f++){const a=raiz(T[3*f]);par[raiz(T[3*f+1])]=a;par[raiz(T[3*f+2])]=a}
+    const deCara=new Int32Array(sopa.length/9).fill(-1);for(let f=0;f<w.origen.length;f++)deCara[w.origen[f]]=raiz(T[3*f]);
+    const caraRaiz=new Int32Array(T.length/3);for(let f=0;f<caraRaiz.length;f++)caraRaiz[f]=raiz(T[3*f]);
+    c={P,T,deCara,caraRaiz};partesCache.set(m.geometry,c);
+  }
+  const r=c.deCara[cara];if(r<0)return null;
+  const caras=[];for(let f=0;f<c.caraRaiz.length;f++)if(c.caraRaiz[f]===r)caras.push(f);
+  return {P:c.P,T:c.T,caras};
+}
+function analizarRueda(hit){
+  const m=hit.object,parte=parteSueltaDe(m,hit.faceIndex);if(!parte||parte.caras.length<8)return status('No se pudo leer esa parte. Toca el borde que rodea el hueco (neumático, llanta o marco).');
+  const {P,T,caras}=parte,usados=new Set();for(const f of caras)for(let k=0;k<3;k++)usados.add(T[3*f+k]);
+  const n=usados.size,cen=new THREE.Vector3();for(const v of usados)cen.x+=P[3*v],cen.y+=P[3*v+1],cen.z+=P[3*v+2];cen.divideScalar(n);
+  const C=[[0,0,0],[0,0,0],[0,0,0]];for(const v of usados){const d=[P[3*v]-cen.x,P[3*v+1]-cen.y,P[3*v+2]-cen.z];for(let a=0;a<3;a++)for(let b=0;b<3;b++)C[a][b]+=d[a]*d[b]/n}
+  const E=ejesPrincipales(C),s=E.map(e=>Math.sqrt(Math.max(0,e.val)));
+  if(!(s[0]/s[1]<0.6))return status('Esa parte no es plana. Toca el borde plano que rodea el hueco (neumático, llanta o marco).');
+  const N=E[0].vec.normalize(),U=E[2].vec.normalize(),V=new THREE.Vector3().crossVectors(N,U);
+  // Proyección en el plano (u, v) y rasterizado en una rejilla.
+  let u0=Infinity,u1=-Infinity,v0=Infinity,v1=-Infinity;const uv=new Map();
+  for(const v of usados){const x=P[3*v]-cen.x,y=P[3*v+1]-cen.y,z=P[3*v+2]-cen.z,a=x*U.x+y*U.y+z*U.z,b=x*V.x+y*V.y+z*V.z;uv.set(v,[a,b]);if(a<u0)u0=a;if(a>u1)u1=a;if(b<v0)v0=b;if(b>v1)v1=b}
+  const lado=Math.max(u1-u0,v1-v0),h=Math.max(lado/500,0.05),pad=3,nx=Math.ceil((u1-u0)/h)+2*pad+1,ny=Math.ceil((v1-v0)/h)+2*pad+1,ox=u0-pad*h,oy=v0-pad*h;
+  const G=new Uint8Array(nx*ny);
+  for(const f of caras){
+    const [a,b,c]=[0,1,2].map(k=>uv.get(T[3*f+k])),ax=(a[0]-ox)/h,ay=(a[1]-oy)/h,bx=(b[0]-ox)/h,by=(b[1]-oy)/h,cx=(c[0]-ox)/h,cy=(c[1]-oy)/h;
+    const L=Math.max(Math.hypot(bx-ax,by-ay),Math.hypot(cx-ax,cy-ay),Math.hypot(cx-bx,cy-by)),k=Math.max(1,Math.ceil(L/0.45));
+    for(let i=0;i<=k;i++)for(let j=0;i+j<=k;j++){const s1=i/k,t1=j/k,x=Math.floor(ax+(bx-ax)*s1+(cx-ax)*t1),y=Math.floor(ay+(by-ay)*s1+(cy-ay)*t1);G[y*nx+x]=1}
+  }
+  // Agua desde fuera (4 vecinos).
+  const Q=new Int32Array(nx*ny);let hd=0,tl=0;const meter=q=>{if(!G[q]){G[q]=2;Q[tl++]=q}};
+  for(let x=0;x<nx;x++){meter(x);meter((ny-1)*nx+x)}for(let y=0;y<ny;y++){meter(y*nx);meter(y*nx+nx-1)}
+  while(hd<tl){const q=Q[hd++],x=q%nx,y=(q/nx)|0;if(x>0)meter(q-1);if(x<nx-1)meter(q+1);if(y>0)meter(q-nx);if(y<ny-1)meter(q+nx)}
+  let hueco=0;for(let q=0;q<G.length;q++){if(G[q]===0)hueco++;G[q]=G[q]===2?0:1}
+  if(hueco*h*h<lado*lado*0.01)return status('Esa parte no tiene un hueco que rellenar. Toca el borde que rodea el hueco (neumático, llanta o marco).');
+  // Plano medio del marco a lo largo de la normal.
+  let w0=Infinity,w1=-Infinity;for(const v of usados){const d=(P[3*v]-cen.x)*N.x+(P[3*v+1]-cen.y)*N.y+(P[3*v+2]-cen.z)*N.z;if(d<w0)w0=d;if(d>w1)w1=d}
+  quitarVistaRueda();
+  rueda={m,cen:cen.clone().addScaledVector(N,(w0+w1)/2),N,U,V,G,nx,ny,ox,oy,h,T:Math.min(1.2,Math.max(0.4,(w1-w0)*0.8)),borde:0.4,color:faceMaterials(m.geometry)[hit.faceIndex]||0};
+  mostrarVistaRueda();barraRueda(true);
+  status('Hueco encontrado. Ajusta el grosor y el borde si hace falta y pulsa «Aplicar».');
+}
+// Placa: la máscara recortada «borde» mm por fuera, con el contorno de cada trozo como forma extruida.
+function geometriaPlaca(){
+  const {G,nx,ny,ox,oy,h,N,U,V,cen,T}=rueda,k=Math.max(1,Math.round(rueda.borde/h));
+  let M=G.slice();
+  for(let it=0;it<k;it++){const M2=M.slice();for(let y=1;y<ny-1;y++)for(let x=1;x<nx-1;x++){const q=y*nx+x;if(M[q]&&(!M[q-1]||!M[q+1]||!M[q-nx]||!M[q+nx]))M2[q]=0}M=M2}
+  // Contornos con «marching squares» sobre las esquinas de las celdas.
+  const lleno=(x,y)=>x>=0&&y>=0&&x<nx&&y<ny&&M[y*nx+x]===1,visto=new Set(),formas=[];
+  for(let y=0;y<ny;y++)for(let x=0;x<nx;x++){
+    if(!lleno(x,y)||lleno(x,y-1)||visto.has(x+','+y))continue;
+    // Recorrido del borde con la pieza a la izquierda, empezando por la arista de abajo de (x,y).
+    const pts=[];let cx=x,cy=y,dir=0;const dx=[1,0,-1,0],dy=[0,1,0,-1];let px=x,py=y,pasos=0;
+    // esquina inicial (x, y) en coordenadas de esquina; se avanza por aristas con lleno a la izquierda
+    let ex=x,ey=y;const ini=ex+','+ey+','+dir;
+    do{
+      pts.push([ex,ey]);if(dir===0)visto.add(ex+','+ey);
+      ex+=dx[dir];ey+=dy[dir];
+      // en la esquina (ex,ey): celdas alrededor según dirección; girar a la izquierda si se puede, si no recto, si no derecha
+      const celda=(d)=>{ // celda a la izquierda de avanzar en dirección d desde (ex,ey)
+        if(d===0)return lleno(ex,ey);if(d===1)return lleno(ex-1,ey);if(d===2)return lleno(ex-1,ey-1);return lleno(ex,ey-1)};
+      const derecha=(d)=>{if(d===0)return lleno(ex,ey-1);if(d===1)return lleno(ex,ey);if(d===2)return lleno(ex-1,ey);return lleno(ex-1,ey-1)};
+      const izq=(dir+1)%4,der=(dir+3)%4;
+      if(celda(izq)&&!derecha(izq))dir=izq;else if(celda(dir)&&!derecha(dir)){}else dir=der;
+      if(++pasos>4*nx*ny)break;
+    }while(ex+','+ey+','+dir!==ini);
+    if(pts.length<4)continue;
+    // Simplificación (Douglas-Peucker) y paso a mm.
+    const simp=(a,tol)=>{if(a.length<3)return a;let mx=0,mi=0;const [x0,y0]=a[0],[x1,y1]=a[a.length-1],L=Math.hypot(x1-x0,y1-y0)||1;for(let i=1;i<a.length-1;i++){const d=Math.abs((x1-x0)*(y0-a[i][1])-(x0-a[i][0])*(y1-y0))/L;if(d>mx){mx=d;mi=i}}return mx>tol?[...simp(a.slice(0,mi+1),tol).slice(0,-1),...simp(a.slice(mi),tol)]:[a[0],a[a.length-1]]};
+    const mitad=Math.floor(pts.length/2),pol=[...simp(pts.slice(0,mitad+1),0.7).slice(0,-1),...simp([...pts.slice(mitad),pts[0]],0.7).slice(0,-1)];
+    if(pol.length<3)continue;
+    formas.push(new THREE.Shape(pol.map(([a,b])=>new THREE.Vector2(ox+a*h,oy+b*h))));
+  }
+  if(!formas.length)return null;
+  const g=new THREE.ExtrudeGeometry(formas,{depth:T,bevelEnabled:false,curveSegments:1});
+  const mat=new THREE.Matrix4().makeBasis(U,V,N);mat.setPosition(cen.clone().addScaledVector(N,-T/2));g.applyMatrix4(mat);
+  return g;
+}
+function mostrarVistaRueda(){
+  if(!rueda)return;quitarVistaRueda();const g=geometriaPlaca();if(!g)return status('El borde es demasiado grande para este hueco: bájalo.');
+  const vm=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color:0xff8a1f,transparent:true,opacity:.55,side:THREE.DoubleSide,depthWrite:false}));
+  vm.name='__vistaRueda';vm.raycast=()=>{};vm.renderOrder=12;rueda.m.add(vm);rueda.vista=vm;
+}
+function quitarVistaRueda(){if(rueda?.vista){rueda.vista.removeFromParent();rueda.vista.geometry.dispose();rueda.vista.material.dispose();rueda.vista=null}}
+function aplicarRueda(){
+  if(!rueda)return;const {m}=rueda;quitarVistaRueda();const placa=geometriaPlaca();if(!placa)return status('No se pudo crear la placa: baja el borde.');
+  save();
+  const dp=(placa.index?placa.toNonIndexed():placa).getAttribute('position').array,viejo=soupInFrame(m,new THREE.Matrix4()),sopa=new Float32Array(viejo.length+dp.length);sopa.set(viejo);sopa.set(dp,viejo.length);
+  const mats=faceMaterials(m.geometry),col=new Int16Array(sopa.length/9);col.set(mats);col.fill(rueda.color,mats.length);
+  const g=geometryFromSoup(sopa,col,new THREE.Matrix4());g.userData={...m.geometry.userData};m.geometry=g;
+  const txt=`Placa de ${rueda.T.toFixed(1)} mm agregada en el hueco de «${m.name}». «Deshacer» la quita.`;
+  rueda=null;barraRueda(false);updateList();updateStats();status(txt);
+}
+function cancelarRueda(){quitarVistaRueda();rueda=null;barraRueda(false)}
+function iniciarRellenoRueda(){
+  if(!meshes.length)return status('Abre un modelo primero.');
+  cancelarRueda();rueda={esperando:true};barraRueda(true);status('Rellenar hueco: toca el borde que rodea el hueco (neumático, llanta o marco).');
+}
+function barraRueda(on){
+  let b=document.getElementById('barraRueda');
+  if(!on){if(b)b.hidden=true;return}
+  if(!b){
+    b=document.createElement('div');b.id='barraRueda';b.className='rueda-barra';
+    b.innerHTML='<span class="rueda-titulo">Rellenar hueco</span><span class="rueda-dt"></span><label>Grosor <input type="number" class="rueda-t" min="0.4" max="10" step="0.1" value="1.2"> mm</label><label title="Cuánto se aleja la placa del borde exterior del marco">Borde <input type="number" class="rueda-b" min="0" max="10" step="0.1" value="0.4"> mm</label><button type="button" class="rueda-aplicar">Aplicar</button><button type="button" class="rueda-cancelar secondary">Cancelar</button>';
+    for(const t of ['pointerdown','pointerup','pointermove'])b.addEventListener(t,e=>e.stopPropagation());
+    $('escenaVista').append(b);
+    b.querySelector('.rueda-t').oninput=e=>{if(!rueda?.m)return;const t=+e.target.value;if(t>=0.2&&t<=20){rueda.T=t;mostrarVistaRueda()}};
+    b.querySelector('.rueda-b').oninput=e=>{if(!rueda?.m)return;const t=+e.target.value;if(t>=0&&t<=20){rueda.borde=t;mostrarVistaRueda()}};
+    b.querySelector('.rueda-aplicar').onclick=()=>aplicarRueda();
+    b.querySelector('.rueda-cancelar').onclick=()=>{cancelarRueda();status('Relleno de hueco cancelado.')};
+  }
+  b.hidden=false;const listo=!!rueda?.m;
+  for(const el of b.querySelectorAll('input,.rueda-aplicar'))el.disabled=!listo;
+  b.querySelector('.rueda-dt').textContent=listo?'':'toca el borde del hueco';
+  if(listo){b.querySelector('.rueda-t').value=rueda.T.toFixed(1);b.querySelector('.rueda-b').value=rueda.borde.toFixed(1)}
+}
+{let ini=null;const cv=renderer.domElement;
+ cv.addEventListener('pointerdown',e=>{ini=rueda?{x:e.clientX,y:e.clientY,t:performance.now()}:null},true);
+ cv.addEventListener('pointerup',e=>{if(!rueda||!ini)return;const corto=performance.now()-ini.t<400&&Math.hypot(e.clientX-ini.x,e.clientY-ini.y)<8;ini=null;if(!corto)return;
+   e.stopImmediatePropagation();const hit=surfaceRaycast(e);if(!hit)return status('Toca justo sobre el borde que rodea el hueco.');try{analizarRueda(hit)}catch(err){console.error(err);status('No se pudo analizar esa parte: '+err.message)}},true);}
+// ---------- 3MF con colores ----------
+// Un objeto por pieza visible, en su posición, con Z hacia arriba (como el STL). Cada triángulo lleva
+// el color de su material (grupo de color «m:colorgroup»), que Bambu Studio y otros laminadores leen.
+async function exportar3MFColores(){
+  const lista=meshes.filter(m=>m.visible);if(!lista.length)return status('No hay piezas visibles para exportar.');
+  status('Preparando el 3MF con colores…');await new Promise(r=>setTimeout(r,30));
+  const colores=[],idColor=new Map(),colorDe=hex=>{if(!idColor.has(hex)){idColor.set(hex,colores.length);colores.push(hex)}return idColor.get(hex)};
+  const objetos=[],v=new THREE.Vector3();let mn=[Infinity,Infinity,Infinity],mx=[-Infinity,-Infinity,-Infinity];
+  for(const m of lista){
+    m.updateWorldMatrix(true,false);const g=m.geometry,P=g.attributes.position,ix=g.index,nf=(ix?ix.count:P.count)/3,mats=faceMaterials(g);
+    const materiales=Array.isArray(m.material)?m.material:[m.material];
+    const verts=[],mapa=new Map(),tri=new Uint32Array(nf*3),col=new Uint32Array(nf);
+    for(let f=0;f<nf;f++){
+      for(let k=0;k<3;k++){
+        const i=ix?ix.getX(3*f+k):3*f+k;v.fromBufferAttribute(P,i).applyMatrix4(m.matrixWorld);
+        const x=v.x,y=-v.z,z=v.y,clave=x.toFixed(5)+','+y.toFixed(5)+','+z.toFixed(5);
+        let id=mapa.get(clave);if(id===undefined){id=verts.length/3;mapa.set(clave,id);verts.push(x,y,z);if(x<mn[0])mn[0]=x;if(y<mn[1])mn[1]=y;if(z<mn[2])mn[2]=z;if(x>mx[0])mx[0]=x;if(y>mx[1])mx[1]=y;if(z>mx[2])mx[2]=z}
+        tri[3*f+k]=id;
+      }
+      const mt=materiales[mats[f]]||materiales[0];col[f]=colorDe('#'+(mt?.color?.getHexString?.()||'cccccc'));
+    }
+    objetos.push({m,verts,tri,col});
+  }
+  // Todo el conjunto, apoyado en la cama y centrado en (128, 128) mm.
+  const dx=128-(mn[0]+mx[0])/2,dy=128-(mn[1]+mx[1])/2,dz=-mn[2],esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const trozos=[`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="es-ES" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02">\n<metadata name="Application">Bisturí 3D</metadata>\n<resources>\n<m:colorgroup id="1">`];
+  for(const hex of colores)trozos.push(`<m:color color="${hex.toUpperCase()}FF"/>`);
+  trozos.push('</m:colorgroup>\n');
+  objetos.forEach((o,k)=>{
+    const id=k+2,c0=o.col[0]??0;
+    trozos.push(`<object id="${id}" type="model" name="${esc(o.m.name+' - '+nombreColor(colores[c0]))}" pid="1" pindex="${c0}"><mesh><vertices>`);
+    let s='';for(let i=0;i<o.verts.length;i+=3){s+=`<vertex x="${(o.verts[i]+dx).toFixed(4)}" y="${(o.verts[i+1]+dy).toFixed(4)}" z="${(o.verts[i+2]+dz).toFixed(4)}"/>`;if(s.length>1e6){trozos.push(s);s=''}}
+    trozos.push(s,'</vertices><triangles>');s='';
+    for(let f=0;f<o.col.length;f++){s+=`<triangle v1="${o.tri[3*f]}" v2="${o.tri[3*f+1]}" v3="${o.tri[3*f+2]}" pid="1" p1="${o.col[f]}"/>`;if(s.length>1e6){trozos.push(s);s=''}}
+    trozos.push(s,'</triangles></mesh></object>\n');
+  });
+  trozos.push('</resources>\n<build>');objetos.forEach((o,k)=>trozos.push(`<item objectid="${k+2}"/>`));trozos.push('</build>\n</model>\n');
+  const enc=new TextEncoder(),modelo=enc.encode(trozos.join(''));
+  const tipos=enc.encode('<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>');
+  const rels=enc.encode('<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>');
+  const archivo=await zipComprimido([{nombre:'[Content_Types].xml',datos:tipos},{nombre:'_rels/.rels',datos:rels},{nombre:'3D/3dmodel.model',datos:modelo}]);
+  const nombre=(($('projectName')?.value||lista[0].name||'modelo').replace(/[^\w-]/g,'_')||'modelo')+'_colores.3mf';
+  download(archivo,nombre,'model/3mf');
+  status(`3MF con colores descargado: ${lista.length} pieza(s), ${colores.length} color(es). Al abrirlo en Bambu Studio, acepta usar los colores del archivo.`);
+}
+function updateList(){scheduleAcceleration();try{refrescarMarcasCortes()}catch(e){console.warn(e)}const host=$('pieces');host.replaceChildren();if(!meshes.length){host.textContent='Sin piezas cargadas.';return}meshes.forEach((m,i)=>{const row=document.createElement('div');row.className='piece'+(selected===m?' selected':'');const name=document.createElement('span');name.className='piece-name';name.textContent=`${i+1}. ${m.name}`;name.title=selected===m?'Toca para cambiar el nombre':'';name.onclick=()=>{if(selected===m)renombrar(m,name);else select(m)};const location=document.createElement('small');location.style.color='#a8c9df';location.textContent=' '+(beds.find(b=>b.items.includes(m.uuid))?.name||'Sin cama');const eye=document.createElement('button');eye.className='ojo'+(m.visible?'':' apagado');eye.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';eye.setAttribute('aria-label',m.visible?'Ocultar pieza':'Mostrar pieza');eye.title='Mostrar/ocultar';eye.onclick=()=>{save();m.visible=!m.visible;updateList();if(bedMode)updateBedStage()};const swatch=document.createElement('span');swatch.className='muestra';const mat0=Array.isArray(m.material)?m.material[0]:m.material;swatch.style.background='#'+(mat0?.color?.getHexString?.()||'8aa');swatch.setAttribute('role','button');swatch.title='Color de impresión: toca para pintar toda la pieza';swatch.onclick=e=>{e.stopPropagation();abrirPaletaPieza(m,swatch)};const more=document.createElement('button');more.className='mas';more.textContent='⋮';more.setAttribute('aria-label','Opciones de '+m.name);more.onclick=()=>{select(m);window.dispatchEvent(new Event('bisturi-menu-pieza'))};row.append(swatch,name,location,eye,more);host.append(row)})}
 // Doble toque con la herramienta Seleccionar: quita la selección de pieza.
 {let lastTap=null;let down=null;
 renderer.domElement.addEventListener('pointerdown',e=>{down=e.isPrimary?{x:e.clientX,y:e.clientY,t:performance.now()}:null;});
@@ -2097,7 +2312,8 @@ $('repairApplyBtn').onclick=()=>{
   status('Reparación aplicada. Revisa la pieza en tu laminador.');
 };
 
-$('exportBtn').onclick=()=>{if(!selected)return status('Selecciona primero una malla.');try{const exporter=new STLExporter();selected.updateMatrixWorld(true);const data=exporter.parse(selected,{binary:true});validateExportedSTL(data,selected);download(convertSTLToSlicerZUp(data),selected.name.replace(/[^\w-]/g,'_')+'.stl','model/stl');status('STL de la malla seleccionada descargado. Verifica la malla en tu laminador.')}catch(e){status('Error al exportar: '+e.message)}};
+$('export3mf').onclick=()=>exportar3MFColores().catch(e=>{console.error(e);status('No se pudo exportar el 3MF: '+e.message)});
+$('exportBtn').onclick=()=>{if(!selected)return status('Selecciona primero una malla.');try{const exporter=new STLExporter();selected.updateMatrixWorld(true);const data=exporter.parse(selected,{binary:true});validateExportedSTL(data,selected);download(convertSTLToSlicerZUp(data),(selected.name+'_'+colorPieza(selected)).replace(/[^\w-]/g,'_')+'.stl','model/stl');status('STL de la malla seleccionada descargado. Verifica la malla en tu laminador.')}catch(e){status('Error al exportar: '+e.message)}};
 $('reportBtn').onclick=()=>{
   if(!modelLoaded)return status('No hay modelo.');
   try{
@@ -2285,7 +2501,7 @@ $('exportBed').onclick=()=>{
       const data=exporter.parse(placed,{binary:true});validateExportedSTL(data,placed);
       before.push({id,footprint:projectedBedFootprint(b,m)});
       after.push({id,footprint:projectedSTLFootprint(data)});
-      files.push({data:convertSTLToSlicerZUp(data,{bedDepth:b.y}),name:`${b.name}_${String(files.length+1).padStart(2,'0')}_${m.name}`.replace(/[^a-zA-Z0-9_-]/g,'_')+'.stl'});
+      files.push({data:convertSTLToSlicerZUp(data,{bedDepth:b.y}),name:`${b.name}_${String(files.length+1).padStart(2,'0')}_${m.name}_${colorPieza(m)}`.replace(/[^a-zA-Z0-9_-]/g,'_')+'.stl'});
     }
     const audit=inspectBedExportClearance(before,after);
     if(audit.unverified>0&&!confirm(`${audit.unverified} distancias no se pudieron verificar por límite de geometría. ¿Descargar de todos modos?`))return;
@@ -2495,7 +2711,7 @@ let firmaRes=-1;
 renderer.setAnimationLoop(t=>{const movio=orbit.update();if(!interactuando){let f=meshes.length;for(const m of meshes)f+=m.geometry.attributes.position.count;if(f!==firmaRes){firmaRes=f;ajustarResolucion()}}gizmoNav.actualizar();marcarSeleccion();actualizarMalla();if(gizmoTarget&&!transform.dragging){if(!meshes.includes(gizmoTarget)||!gizmoTarget.parent)(transform.detach(),gizmoTarget=null);else syncGizmoPivot();}
   const ahora=performance.now();
   if(!movio&&ahora>actividadHasta&&!gizmoNav.animando()&&ahora-ultimoDibujo<1000)return;
-  ultimoDibujo=ahora;renderer.render(scene,camera)});
+  ultimoDibujo=ahora;if(grupoCortesParciales.children.length)seguirMarcasCortes();renderer.render(scene,camera)});
 
 // Interfaz de corte móvil: usa el mismo motor de corte del editor de escritorio.
 (function setupMobileCutUI(){
@@ -2652,11 +2868,72 @@ function mergeVisiblePieces(){
  status(`${list.length} piezas unidas en una sola malla (sin operación booleana: las zonas que se solapan quedan superpuestas). Usa «Deshacer» para deshacer.`);
 }
 // ---- Herramientas Bisturí (planos dibujados y corte libre con profundidad) ----
+// ---------- Cortes parciales ----------
+// Un corte del Bisturí que todavía no separa nada deja una ranura fina (ANCHO_RANURA mm) donde
+// pasó el cuadrado. La ranura se guarda en la geometría (así «Deshacer» la sigue) y se marca en
+// naranja mientras sus dos caras sigan en la misma pieza, o sea, mientras falten cortes.
+const ANCHO_RANURA=0.1;
+async function ranuraParcial(m,n,d,c){
+  m.updateWorldMatrix(true,false);
+  const M=m.matrixWorld.clone(),sopa=soupInFrame(m,M),nf=sopa.length/9,mats=faceMaterials(m.geometry);
+  const C=c.centro,U=c.u,W=c.w,a=c.mitad,b=c.mitadW??c.mitad,t=d-(n.x*C[0]+n.y*C[1]+n.z*C[2]),g=ANCHO_RANURA/2,N=[n.x,n.y,n.z];
+  const box=[];for(let v=0;v<8;v++){const su=v&1?1:-1,sw=v&2?1:-1,sn=v&4?1:-1;for(let k=0;k<3;k++)box.push(C[k]+U[k]*a*su+W[k]*b*sw+N[k]*(t+g*sn))}
+  let bt=[0,2,1,1,2,3, 4,5,6,5,7,6, 0,1,4,1,5,4, 2,6,3,3,6,7, 0,4,2,2,4,6, 1,3,5,3,7,5];
+  {let vol=0;for(let i=0;i<bt.length;i+=3){const [p,q,r]=[bt[i],bt[i+1],bt[i+2]].map(x=>box.slice(3*x,3*x+3));vol+=p[0]*(q[1]*r[2]-q[2]*r[1])-p[1]*(q[0]*r[2]-q[2]*r[0])+p[2]*(q[0]*r[1]-q[1]*r[0])}
+   if(vol<0)for(let i=0;i<bt.length;i+=3){const x=bt[i+1];bt[i+1]=bt[i+2];bt[i+2]=x}}
+  const cuenta=new Map();for(const x of mats)cuenta.set(x,(cuenta.get(x)||0)+1);
+  const mMayor=[...cuenta].sort((x,y)=>y[1]-x[1])[0]?.[0]??0,fuentePrisma=Math.max(0,mats.indexOf(mMayor));
+  const tri=new Uint32Array(nf*3);for(let i=0;i<tri.length;i++)tri[i]=i;
+  const fuente=new Int32Array(nf);for(let f=0;f<nf;f++)fuente[f]=f;
+  const r=await restarAlojamiento({pos:sopa,tri,fuente},[{pos:new Float32Array(box),tri:new Uint32Array(bt)}],fuentePrisma,mats);
+  if(!r)return false;
+  const col=Int16Array.from(r.fuente,f=>f>=0&&f<mats.length?mats[f]:0),inv=M.clone().invert();
+  const geo=geometryFromSoup(r.pos,col,inv);
+  const loc=[];for(let v=0;v<8;v++){const p=new THREE.Vector3(box[3*v],box[3*v+1],box[3*v+2]).applyMatrix4(inv);loc.push(p.x,p.y,p.z)}
+  geo.userData.cortesParciales=[...(m.geometry.userData.cortesParciales||[]),loc];
+  m.geometry=geo;return true;
+}
+// Pasa las ranuras de una geometría a la pieza nueva (otro marco local).
+function heredarCortes(lista,Mviejo,q){
+  q.updateWorldMatrix(true,false);const T=q.matrixWorld.clone().invert().multiply(Mviejo);
+  q.geometry.userData.cortesParciales=lista.map(loc=>{const o=[];for(let v=0;v<8;v++){const p=new THREE.Vector3(loc[3*v],loc[3*v+1],loc[3*v+2]).applyMatrix4(T);o.push(p.x,p.y,p.z)}return o});
+}
+// Marca naranja: caras de la ranura cuyas dos paredes siguen en la misma pieza.
+const matCorteParcial=new THREE.MeshBasicMaterial({color:0xff8a1f,transparent:true,opacity:.55,side:THREE.DoubleSide,depthWrite:false,depthTest:false});
+// Las marcas van en un grupo aparte de la escena (no son hijas de la pieza, así no se exportan) y
+// siguen a su pieza en cada fotograma.
+const grupoCortesParciales=new THREE.Group();grupoCortesParciales.name='marcasCortesParciales';scene.add(grupoCortesParciales);
+function seguirMarcasCortes(){for(const ov of grupoCortesParciales.children){const m=ov.userData.pieza;if(!m.parent){ov.visible=false;continue}m.updateWorldMatrix(true,false);ov.matrix.copy(m.matrixWorld);ov.visible=m.visible}}
+function refrescarMarcasCortes(){
+  for(const c of [...grupoCortesParciales.children]){grupoCortesParciales.remove(c);c.geometry.dispose()}
+  for(const m of meshes){
+    const lista=m.geometry.userData?.cortesParciales;if(!lista?.length)continue;
+    const g=m.geometry,P=g.getAttribute('position'),ix=g.getIndex(),n=(ix?ix.count:P.count)/3,vtx=i=>ix?ix.getX(i):i;
+    g.computeBoundingBox();const tol=Math.max(1e-5,g.boundingBox.getSize(new THREE.Vector3()).length()*2e-6)+ANCHO_RANURA*0.02;
+    const salida=[],quedan=[];
+    for(const loc of lista){
+      const o=new THREE.Vector3(loc[0],loc[1],loc[2]),u=new THREE.Vector3(loc[3],loc[4],loc[5]).sub(o),w=new THREE.Vector3(loc[6],loc[7],loc[8]).sub(o),nn=new THREE.Vector3(loc[12],loc[13],loc[14]).sub(o);
+      const alto=nn.length();if(!alto)continue;nn.divideScalar(alto);
+      const d0=nn.dot(o),u2=u.lengthSq(),w2=w.lengthSq(),caras=[[],[]],p=new THREE.Vector3(),cen=new THREE.Vector3();
+      for(let f=0;f<n;f++){
+        let lado=-1;cen.set(0,0,0);
+        for(let k=0;k<3;k++){p.fromBufferAttribute(P,vtx(3*f+k));cen.add(p);const s=nn.dot(p)-d0,l=Math.abs(s)<=tol?0:Math.abs(s-alto)<=tol?1:-1;if(l<0||(lado>=0&&l!==lado)){lado=-2;break}lado=l}
+        if(lado<0)continue;cen.multiplyScalar(1/3).sub(o);const a=cen.dot(u)/u2,b=cen.dot(w)/w2;if(a<0||a>1||b<0||b>1)continue;
+        caras[lado].push(f);
+      }
+      if(!caras[0].length||!caras[1].length)continue;quedan.push(loc);
+      for(const lista2 of caras)for(const f of lista2)for(let k=0;k<3;k++){p.fromBufferAttribute(P,vtx(3*f+k));salida.push(p.x,p.y,p.z)}
+    }
+    if(!salida.length)continue;
+    const og=new THREE.BufferGeometry();og.setAttribute('position',new THREE.Float32BufferAttribute(salida,3));
+    const ov=new THREE.Mesh(og,matCorteParcial);ov.name='__corteParcial';ov.renderOrder=20;ov.raycast=()=>{};ov.matrixAutoUpdate=false;ov.userData.pieza=m;grupoCortesParciales.add(ov);
+  }
+}
 // Corta con varios planos dibujados. Cada plano corta todas las piezas indicadas que atraviesa;
 // las mitades nuevas siguen recibiendo los planos siguientes. Un solo «Deshacer» lo deshace todo.
 async function cutWithPlanes(planes,targets){
   if(bedMode||explode||xray)throw Error('Vuelve a la vista ensamblada del modelo y desactiva Rayos X.');
-  let piezas=targets.filter(m=>meshes.includes(m)),hechos=0,saved=false;const avisos=[];
+  let piezas=targets.filter(m=>meshes.includes(m)),hechos=0,saved=false,parciales=0,fallosParciales=0;const avisos=[];
   const proyeccion=(m,n)=>{m.updateWorldMatrix(true,false);const g=m.geometry.attributes.position,e=m.matrixWorld.elements;let mn=Infinity,mx=-Infinity;for(let i=0;i<g.count;i++){const x=g.getX(i),y=g.getY(i),z=g.getZ(i),d=n.x*(e[0]*x+e[4]*y+e[8]*z+e[12])+n.y*(e[1]*x+e[5]*y+e[9]*z+e[13])+n.z*(e[2]*x+e[6]*y+e[10]*z+e[14]);if(d<mn)mn=d;if(d>mx)mx=d;}return [mn,mx]};
   for(let k=0;k<planes.length;k++){
     const {normal,point,cuadrado}=planes[k],n=normal.clone().normalize(),d0=n.dot(point),siguientes=[];
@@ -2667,10 +2944,11 @@ async function cutWithPlanes(planes,targets){
       // Solo se corta la pieza si el cuadrado dibujado toca alguna de sus secciones.
       if(cuadrado&&!cruzaCuadrado(soupInFrame(m,m.matrixWorld),n.toArray(),d0,cuadrado)){siguientes.push(m);continue}
       status(`Cortando con el plano ${k+1} de ${planes.length}…`);await new Promise(r=>requestAnimationFrame(()=>setTimeout(r,20)));
-      let out;
+      let out;const Mm=m.matrixWorld.clone(),cp=m.geometry.userData.cortesParciales;
       try{out=cutMeshWithPlane(m,n,f,{strict:false,beforeChange:()=>{if(!saved){save();saved=true}}})}
       catch(e){siguientes.push(m);avisos.push(k+1);console.warn(e);continue}
       if(out.result.warning)avisos.push(k+1);
+      if(cp)for(const q of [out.positive,out.negative])heredarCortes(cp,Mm,q);
       if(!cuadrado){siguientes.push(out.positive,out.negative);hechos++;continue}
       // Se vuelven a pegar las secciones que quedan fuera del cuadrado.
       const M=out.positive.matrixWorld.clone(),lado=x=>({sopa:soupInFrame(x,M),col:faceMaterials(x.geometry)});
@@ -2679,15 +2957,20 @@ async function cutWithPlanes(planes,targets){
       const parent=out.positive.parent,inv=M.clone().invert(),mats=out.positive.material;
       const quitar=[out.positive,out.negative];
       if(r.piezas.length<2){
-        // El cuadrado no separa nada: se deja la pieza como estaba.
+        // El cuadrado no separa nada todavía: se deja la pieza entera, pero con una ranura fina donde
+        // pasó el cuadrado (corte parcial). Cuando otro corte termine de soltar la parte, se separa.
         parent.add(m);meshes.splice(meshes.indexOf(out.positive),1,m);meshes.splice(meshes.indexOf(out.negative),1);
         for(const q of quitar){q.removeFromParent();q.geometry.dispose()}
+        status(`Corte parcial con el plano ${k+1}…`);await new Promise(r=>setTimeout(r,20));
+        let ok=false;try{ok=await ranuraParcial(m,n,out.result.planeOffset??d0,cuadrado)}catch(e){console.warn('Corte parcial:',e)}
+        if(ok){parciales++;hechos++}else fallosParciales++;
         siguientes.push(m);continue;
       }
       const nuevas=r.piezas.map(pz=>{const obj=new THREE.Mesh(geometryFromSoup(pz.sopa,pz.col,inv),mats.map(x=>x.clone()));obj.name=m.name;
         obj.position.copy(out.positive.position);obj.quaternion.copy(out.positive.quaternion);obj.scale.copy(out.positive.scale);
         parent.add(obj);basePositions.set(obj.uuid,obj.position.clone());originalMaterials.set(obj.uuid,obj.material);return obj});
       meshes.splice(meshes.indexOf(out.positive),1,...nuevas);meshes.splice(meshes.indexOf(out.negative),1);
+      if(cp)for(const q of nuevas)heredarCortes(cp,Mm,q);
       // Con dos piezas, la unión queda registrada para poder ponerle encastres (como en un corte completo).
       if(nuevas.length===2){
         const nA=n.toArray(),dC=out.result.planeOffset??d0,tol=Math.max(1e-4,Math.abs(dC)*1e-5);
@@ -2713,8 +2996,10 @@ async function cutWithPlanes(planes,targets){
     const base=targets.length===1?targets[0].name:'Pieza';let i=0;
     for(const m of piezas)if(!targets.includes(m))m.name=`${base} · pieza ${++i}`;
     selected=null;cutPair=[];syncResultButtons();dirty=true;refreshBeds();updateList();updateStats();applyVisualState?.();
-    const nuevas=piezas.filter(m=>!targets.includes(m));setTimeout(()=>revisarPiezas(nuevas,'corte'),0);}
-  return {hechos,piezas:piezas.length,avisos:[...new Set(avisos)]};
+    const nuevas=piezas.filter(m=>!targets.includes(m));if(nuevas.length)setTimeout(()=>revisarPiezas(nuevas,'corte'),0);
+    if(parciales&&hechos===parciales)status(`Corte parcial hecho: la pieza todavía no se separa. Lo ya cortado se ve en naranja; cuando hagas los cortes que faltan, se separará.`);}
+  if(fallosParciales&&!hechos)status('El plano no separa nada todavía y no se pudo dejar el corte parcial (la pieza debe ser un sólido cerrado; prueba «Reparar malla»).');
+  return {hechos,piezas:piezas.length,avisos:[...new Set(avisos)],parciales};
 }
 // Corte libre: «cutter» es un sólido cerrado en coordenadas mundiales. La pieza es la parte del
 // modelo dentro del sólido; el resto queda con el hueco. La pieza se aparta hacia la cámara.
@@ -3113,7 +3398,10 @@ window.bisturi={
  modelSize(){root.updateMatrixWorld(true);const b=new THREE.Box3().setFromObject(root);return b.isEmpty()?null:b.getSize(new THREE.Vector3());},
  cameraQuaternion(){return camera.quaternion},
  proyectar(x,y,z){root.updateMatrixWorld(true);const v=new THREE.Vector3(x,y,z).applyMatrix4(root.matrixWorld).project(camera),r=renderer.domElement.getBoundingClientRect();return {x:r.left+(v.x+1)/2*r.width,y:r.top+(1-v.y)/2*r.height}},
- nozzle(){return $('nozzle').value}
+ nozzle(){return $('nozzle').value},
+ // Cortes con planos cuadrados en coordenadas del mundo (para pruebas): [{normal:[x,y,z],point:[x,y,z],cuadrado}]
+ rellenarRueda:()=>iniciarRellenoRueda(),
+ cortarConPlanos:planos=>cutWithPlanes(planos.map(p=>({normal:new THREE.Vector3(...p.normal),point:new THREE.Vector3(...p.point),cuadrado:p.cuadrado})),meshes.filter(m=>m.visible))
 };
 window.dispatchEvent(new Event('bisturi-listo'));
 

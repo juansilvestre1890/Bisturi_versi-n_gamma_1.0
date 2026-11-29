@@ -70,6 +70,7 @@ function crearPaneles() {
   $('bedViewSlot')?.replaceWith($('viewBed3D'));
   paneles.piezas = { titulo: 'Gestionar piezas', nodos: [
     grupo('Pieza seleccionada', [boton('Eliminar pieza', () => api()?.eliminarPieza(), 'secondary full eliminar-pieza')], 'Se puede recuperar con Deshacer. En computadora también funciona la tecla Supr.'),
+    grupo('Rellenar huecos', [boton('Rellenar el hueco de una rueda o un marco', () => { cerrar?.(); api()?.rellenarRueda(); }, 'secondary full')], 'Toca después el borde que rodea el hueco (neumático, llanta, marco cuadrado…): se agrega una placa fina con la forma del hueco que tapa rayos, rejas o partes muy finas para que se puedan imprimir.'),
     grupo(null, seccion('Camas de impresión', almacen.querySelector('aside.right'))),
     grupo(null, seccion('Posición y giro', almacen.querySelector('aside.right')))
   ] };
