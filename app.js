@@ -25,11 +25,11 @@ import {assertRectangularVolumeChange} from './rectangular-connector.js';
 import {recoverBedLayout,assertBedLayoutRoundTrip} from './bed-project-roundtrip.js';
 import {bedViewTransition,captureBedPlacementState} from './bed-view-switch.js';
 import {sliceMeshByWorldPlane} from './plane-cut.js';
-import {setupCortePlano} from './corte-plano.js?v=20261127c';
-import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261129b';
-import {setupBisturiMagnetico} from './bisturi-magnetico.js?v=20261117a';
+import {setupCortePlano} from './corte-plano.js?v=20261129j';
+import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261129f';
+import {setupBisturiMagnetico} from './bisturi-magnetico.js?v=20261129d';
 import {setupBisturiCurvo,setupBisturiCuna} from './bisturi-curvo.js?v=20261123b';
-import {setupBisturi} from './bisturi-herramientas.js?v=20261127c';
+import {setupBisturi} from './bisturi-herramientas.js?v=20261129d';
 import {repararUnionesT} from './mesh-tjunction.js?v=20261108o';
 import {cruzaCuadrado,pegarFuera} from './plano-finito.js?v=20261108p';
 import {detectarZona} from './bisturi-auto.js?v=20261108o';
@@ -81,10 +81,39 @@ async function loadCSG(){
   finally{button.disabled=false;}
 }
 const scene=new THREE.Scene();scene.background=new THREE.Color('#0a1a2e');
+let unirModo=null;const cajasUnir=new THREE.Group();scene.add(cajasUnir);
 const camera=new THREE.PerspectiveCamera(45,1,.01,100000);camera.position.set(160,110,190);
 let renderer;try{renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});}catch(error){$('status').textContent='No se pudo iniciar la vista 3D: este navegador no permite WebGL.';viewport.textContent='WebGL no disponible. Prueba un navegador con aceleración gráfica.';throw error;}renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.outputColorSpace=THREE.SRGBColorSpace;viewport.appendChild(renderer.domElement);
 scene.add(new THREE.HemisphereLight(0xffffff,0x526c94,2.3));const key=new THREE.DirectionalLight(0xffffff,2.5);key.position.set(100,180,130);scene.add(key);
-const grid=new THREE.GridHelper(400,24,0x2384b4,0x284963);scene.add(grid);
+// Cama de trabajo como en Bambu Studio: placa gris con líneas cada 10 mm (más marcadas cada 50), borde claro,
+// origen en la esquina delantera izquierda con los ejes X rojo, Y verde y Z azul, y el número de placa.
+// Delante de la cama = +Z de la escena (al exportar, -Y del laminador). Se rehace al cambiar el tamaño de la cama.
+const grid=new THREE.Group();grid.name='mesaBambu';scene.add(grid);let mesaTam='';
+function rehacerMesa(ancho=256,fondo=256){
+  const clave=ancho+'x'+fondo;if(clave===mesaTam)return;mesaTam=clave;
+  grid.traverse(o=>{o.geometry?.dispose?.();if(o.material){o.material.map?.dispose?.();o.material.dispose?.()}});grid.clear();
+  const x0=-ancho/2,x1=ancho/2,z0=-fondo/2,z1=fondo/2;
+  const placa=new THREE.Mesh(new THREE.PlaneGeometry(ancho,fondo),new THREE.MeshStandardMaterial({color:0x3b3d42,roughness:.9,metalness:0,polygonOffset:true,polygonOffsetFactor:2,polygonOffsetUnits:2}));
+  placa.rotation.x=-Math.PI/2;placa.position.y=-.05;placa.raycast=()=>{};grid.add(placa);
+  const fino=[],grueso=[];
+  for(let x=0;x<=ancho+1e-6;x+=10){const X=x0+x;(Math.round(x)%50===0?grueso:fino).push(X,0,z0,X,0,z1)}
+  for(let z=0;z<=fondo+1e-6;z+=10){const Z=z1-z;(Math.round(z)%50===0?grueso:fino).push(x0,0,Z,x1,0,Z)}
+  const lineas=(arr,color,op)=>{const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(arr,3));const l=new THREE.LineSegments(g,new THREE.LineBasicMaterial({color,transparent:true,opacity:op}));l.position.y=-.02;l.raycast=()=>{};return l};
+  grid.add(lineas(fino,0x6b6e75,.55),lineas(grueso,0x8d9098,.85));
+  grid.add(lineas([x0,0,z0,x1,0,z0,x1,0,z0,x1,0,z1,x1,0,z1,x0,0,z1,x0,0,z1,x0,0,z0],0xc9ccd2,1));
+  const eje=(dx,dy,dz,color)=>lineas([x0,0,z1,x0+dx,dy,z1+dz],color,1);
+  const L=Math.min(40,ancho/5);const ejes=[eje(L,0,0,0xff3b30),eje(0,0,-L,0x34c759),eje(0,L,0,0x2f7cf6)];ejes.forEach(e=>{e.position.y=.02;e.material.depthTest=false;e.renderOrder=2;grid.add(e)});
+  const cv=document.createElement('canvas');cv.width=128;cv.height=128;const c=cv.getContext('2d');
+  c.fillStyle='#55585f';c.beginPath();c.roundRect?c.roundRect(8,8,112,112,18):c.rect(8,8,112,112);c.fill();c.fillStyle='#e8eaee';c.font='bold 64px sans-serif';c.textAlign='center';c.textBaseline='middle';c.fillText('01',64,68);
+  const tex=new THREE.CanvasTexture(cv);tex.colorSpace=THREE.SRGBColorSpace;const t=Math.min(22,ancho/10);
+  const num=new THREE.Mesh(new THREE.PlaneGeometry(t,t),new THREE.MeshBasicMaterial({map:tex,transparent:true}));num.rotation.x=-Math.PI/2;num.position.set(x0+t/2+4,-.01,z0+t/2+4);num.raycast=()=>{};grid.add(num);
+}
+rehacerMesa();
+// Al abrir un modelo: se apoya sobre la cama y se centra en ella, sin mover las piezas entre sí.
+function apoyarEnCama(object){
+  root.updateMatrixWorld(true);const caja=new THREE.Box3().setFromObject(object);if(caja.isEmpty())return;
+  const c=caja.getCenter(new THREE.Vector3());object.position.add(new THREE.Vector3(-c.x,-caja.min.y,-c.z));object.updateMatrixWorld(true);
+}
 const orbit=new OrbitControls(camera,renderer.domElement);orbit.enableDamping=true;orbit.dampingFactor=.08;
 // Con dos dedos, el zoom solo se activa al abrir o cerrar los dedos (pellizco claro, >12 % de cambio).
 // Si los dedos se mueven juntos, la vista no se acerca ni se aleja por pequeñas variaciones.
@@ -624,7 +653,7 @@ function restore(s){clearSurfaceOverlays();disablePegTouch();pegCustomOffsets=nu
 function undoStep(){if(window.bisturiInteligente?.deshacerUnion?.())return;if(vistaActiva){cerrarVista(false);status('Vista previa cerrada; no se cortó nada.');return}if(!undo.length)return;redo.push(snapshot());restore(undo.pop());status('Acción deshecha.')}
 function redoStep(){if(vistaActiva)cerrarVista(false);if(!redo.length)return;undo.push(snapshot());restore(redo.pop());status('Acción rehecha.')}
 function clear(){if($('importDiagnosis'))$('importDiagnosis').textContent='Carga un modelo para comprobar sus mallas.';clearSurfaceOverlays();disablePegTouch();pegCustomOffsets=null;pegAutoInfo=null;clearPegMarkers();touchPlaneActive=false;syncPlaneTouchUI();setGuide(false);cutPair=null;syncResultButtons();leaveBed();(transform.detach(),gizmoTarget=null);root.clear();root.position.set(0,0,0);root.rotation.set(0,0,0);root.scale.set(1,1,1);meshes=[];selected=null;undo=[];redo=[];basePositions.clear();explodeOrigins.clear();originalMaterials.clear();modelLoaded=false;dirty=false;explode=false;xray=false;applyVisualState();updateList();updateStats();resetBeds()}
-function prepare(object,name,agregar=false){if(agregar&&modelLoaded){agregarObjeto(object,name);return}clear();root.add(object);root.updateMatrixWorld(true);object.traverse(child=>{if(!child.isMesh)return;if(!child.geometry?.attributes?.position)return;const mat=child.material;if(Array.isArray(mat))child.material=mat.map(m=>m.clone());else child.material=mat?.clone()||new THREE.MeshStandardMaterial({color:0x4da7eb});child.name=child.name||`Pieza ${meshes.length+1}`;meshes.push(child);originalMaterials.set(child.uuid,child.material);basePositions.set(child.uuid,child.position.clone());});modelLoaded=meshes.length>0;loadRaycastAcceleration().then(ok=>{if(ok&&modelLoaded)accelerateSurfaceMeshes(meshes)});$('projectName').value=name;fit();updateList();updateStats();refreshBeds();status(`${meshes.length} objeto(s) de malla cargado(s). Se pueden inspeccionar aunque tengan defectos.`);dirty=true;diagnoseAfterImport()}
+function prepare(object,name,agregar=false){if(agregar&&modelLoaded){agregarObjeto(object,name);return}clear();root.add(object);root.updateMatrixWorld(true);apoyarEnCama(object);object.traverse(child=>{if(!child.isMesh)return;if(!child.geometry?.attributes?.position)return;const mat=child.material;if(Array.isArray(mat))child.material=mat.map(m=>m.clone());else child.material=mat?.clone()||new THREE.MeshStandardMaterial({color:0x4da7eb});child.name=child.name||`Pieza ${meshes.length+1}`;meshes.push(child);originalMaterials.set(child.uuid,child.material);basePositions.set(child.uuid,child.position.clone());});modelLoaded=meshes.length>0;loadRaycastAcceleration().then(ok=>{if(ok&&modelLoaded)accelerateSurfaceMeshes(meshes)});$('projectName').value=name;fit();updateList();updateStats();refreshBeds();status(`${meshes.length} objeto(s) de malla cargado(s). Se pueden inspeccionar aunque tengan defectos.`);dirty=true;diagnoseAfterImport()}
 // Agregar otro objeto al proyecto abierto: se coloca a la derecha de lo que ya hay, apoyado a la misma altura y a su tamaño real.
 function agregarObjeto(object,name){save();root.updateMatrixWorld(true);const antes=new THREE.Box3().setFromObject(root);
   object.updateMatrixWorld(true);const caja=new THREE.Box3().setFromObject(object);
@@ -639,7 +668,11 @@ function preguntarAgregar(files){const w=$('agregarAviso');if(!w){loadFile(files
   $('agregarSi').onclick=()=>{cerrar();loadFile(files,{agregar:true})};
   $('agregarNo').onclick=()=>{cerrar();clear();status('Nuevo proyecto.');loadFile(files)};
   $('agregarCancelar').onclick=()=>{cerrar();status('No se abrió ningún archivo.')}}
-let bvhTimer=0;function scheduleAcceleration(){clearTimeout(bvhTimer);bvhTimer=setTimeout(()=>loadRaycastAcceleration().then(ok=>{if(ok&&modelLoaded)accelerateSurfaceMeshes(meshes)}),400);}
+let bvhTimer=0;function scheduleAcceleration(){clearTimeout(bvhTimer);bvhTimer=setTimeout(()=>loadRaycastAcceleration().then(async ok=>{if(!ok||!modelLoaded)return;
+  // Preparar la búsqueda rápida de una pieza grande tarda: se muestra el reloj de arena mientras tanto.
+  const grande=meshes.some(m=>{const g=m.geometry,p=g?.attributes?.position;if(!p||g.boundsTree)return false;const n=(g.index?g.index.count:p.count)/3;return n>=300000&&n<=2000000});
+  if(grande){espera(true,'Preparando la pieza…');await pintarEspera()}
+  try{accelerateSurfaceMeshes(meshes)}finally{if(grande)espera(false)}}),400);}
 // Cambiar el nombre: con la pieza seleccionada, tocar su nombre, escribir y pulsar Enter.
 function renombrar(m,span){
   const input=document.createElement('input');input.type='text';input.className='piece-rename';input.value=m.name;input.maxLength=80;input.setAttribute('aria-label','Nombre de la pieza');
@@ -678,7 +711,7 @@ function abrirPaletaPieza(m,ancla){
   const fuera=e=>{if(!caja.contains(e.target)){caja.remove();removeEventListener('pointerdown',fuera,true)}};
   setTimeout(()=>addEventListener('pointerdown',fuera,true),0);
 }
-// ---------- Rellenar el hueco de una rueda o un marco ----------
+// ---------- Placa de relleno (hueco de una rueda o un marco) ----------
 // Se toca la parte que rodea el hueco (neumático, llanta, marco…). Su dirección más delgada da el
 // plano; la parte se proyecta en ese plano, se «echa agua» desde fuera y todo lo que el agua no
 // alcanza (la parte y sus huecos) es la placa. La placa sigue la forma del hueco (redonda, cuadrada,
@@ -782,6 +815,9 @@ function mostrarVistaRueda(){
 }
 function quitarVistaRueda(){if(rueda?.vista){rueda.vista.removeFromParent();rueda.vista.geometry.dispose();rueda.vista.material.dispose();rueda.vista=null}}
 function aplicarRueda(){
+  if(!rueda)return;espera(true,'Agregando la placa…');pintarEspera().then(()=>{try{aplicarRuedaYa()}finally{espera(false)}});
+}
+function aplicarRuedaYa(){
   if(!rueda)return;const {m}=rueda;quitarVistaRueda();const placa=geometriaPlaca();if(!placa)return status('No se pudo crear la placa: baja el borde.');
   save();
   const dp=(placa.index?placa.toNonIndexed():placa).getAttribute('position').array,viejo=soupInFrame(m,new THREE.Matrix4()),sopa=new Float32Array(viejo.length+dp.length);sopa.set(viejo);sopa.set(dp,viejo.length);
@@ -793,14 +829,14 @@ function aplicarRueda(){
 function cancelarRueda(){quitarVistaRueda();rueda=null;barraRueda(false)}
 function iniciarRellenoRueda(){
   if(!meshes.length)return status('Abre un modelo primero.');
-  cancelarRueda();rueda={esperando:true};barraRueda(true);status('Rellenar hueco: toca el borde que rodea el hueco (neumático, llanta o marco).');
+  cancelarRueda();rueda={esperando:true};barraRueda(true);status('Placa de relleno: toca el borde que rodea el hueco (neumático, llanta o marco).');
 }
 function barraRueda(on){
   let b=document.getElementById('barraRueda');
   if(!on){if(b)b.hidden=true;return}
   if(!b){
     b=document.createElement('div');b.id='barraRueda';b.className='rueda-barra';
-    b.innerHTML='<span class="rueda-titulo">Rellenar hueco</span><span class="rueda-dt"></span><label>Grosor <input type="number" class="rueda-t" min="0.4" max="10" step="0.1" value="1.2"> mm</label><label title="Cuánto se aleja la placa del borde exterior del marco">Borde <input type="number" class="rueda-b" min="0" max="10" step="0.1" value="0.4"> mm</label><button type="button" class="rueda-aplicar">Aplicar</button><button type="button" class="rueda-cancelar secondary">Cancelar</button>';
+    b.innerHTML='<span class="rueda-titulo">Placa de relleno</span><span class="rueda-dt"></span><label>Grosor <input type="number" class="rueda-t" min="0.4" max="10" step="0.1" value="1.2"> mm</label><label title="Cuánto se aleja la placa del borde exterior del marco">Borde <input type="number" class="rueda-b" min="0" max="10" step="0.1" value="0.4"> mm</label><button type="button" class="rueda-aplicar">Aplicar</button><button type="button" class="rueda-cancelar secondary">Cancelar</button>';
     for(const t of ['pointerdown','pointerup','pointermove'])b.addEventListener(t,e=>e.stopPropagation());
     $('escenaVista').append(b);
     b.querySelector('.rueda-t').oninput=e=>{if(!rueda?.m)return;const t=+e.target.value;if(t>=0.2&&t<=20){rueda.T=t;mostrarVistaRueda()}};
@@ -816,7 +852,7 @@ function barraRueda(on){
 {let ini=null;const cv=renderer.domElement;
  cv.addEventListener('pointerdown',e=>{ini=rueda?{x:e.clientX,y:e.clientY,t:performance.now()}:null},true);
  cv.addEventListener('pointerup',e=>{if(!rueda||!ini)return;const corto=performance.now()-ini.t<400&&Math.hypot(e.clientX-ini.x,e.clientY-ini.y)<8;ini=null;if(!corto)return;
-   e.stopImmediatePropagation();const hit=surfaceRaycast(e);if(!hit)return status('Toca justo sobre el borde que rodea el hueco.');status('Buscando el hueco…');requestAnimationFrame(()=>setTimeout(()=>{try{analizarRueda(hit)}catch(err){console.error(err);status('No se pudo analizar esa parte: '+err.message)}},30))},true);}
+   e.stopImmediatePropagation();const toque={clientX:e.clientX,clientY:e.clientY};status('Buscando el hueco…');requestAnimationFrame(()=>setTimeout(()=>{const hit=surfaceRaycast(toque);if(!hit)return status('Toca justo sobre el borde que rodea el hueco.');try{analizarRueda(hit)}catch(err){console.error(err);status('No se pudo analizar esa parte: '+err.message)}},30))},true);}
 // ---------- 3MF con colores ----------
 // Un objeto por pieza visible, en su posición, con Z hacia arriba (como el STL). Cada triángulo lleva
 // el color de su material (grupo de color «m:colorgroup»), que Bambu Studio y otros laminadores leen.
@@ -859,10 +895,10 @@ async function exportar3MFColores(){
   const rels=enc.encode('<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>');
   const archivo=await zipComprimido([{nombre:'[Content_Types].xml',datos:tipos},{nombre:'_rels/.rels',datos:rels},{nombre:'3D/3dmodel.model',datos:modelo}]);
   const nombre=(($('projectName')?.value||lista[0].name||'modelo').replace(/[^\w-]/g,'_')||'modelo')+'_colores.3mf';
-  download(archivo,nombre,'model/3mf');
-  status(`3MF con colores descargado: ${lista.length} pieza(s), ${colores.length} color(es). Al abrirlo en Bambu Studio, acepta usar los colores del archivo.`);
+  if(!await download(archivo,nombre,'model/3mf'))return;
+  status(`3MF con colores guardado: ${lista.length} pieza(s), ${colores.length} color(es). Al abrirlo en Bambu Studio, acepta usar los colores del archivo.`);
 }
-function updateList(){setTimeout(()=>window.dispatchEvent(new CustomEvent('bisturi-piezas')),0);scheduleAcceleration();try{refrescarMarcasCortes()}catch(e){console.warn(e)}const host=$('pieces');host.replaceChildren();if(!meshes.length){host.textContent='Sin piezas cargadas.';return}meshes.forEach((m,i)=>{const row=document.createElement('div');row.className='piece'+(selected===m?' selected':'');const name=document.createElement('span');name.className='piece-name';name.textContent=`${i+1}. ${m.name}`;name.title=selected===m?'Toca para cambiar el nombre':'';name.onclick=()=>{if(selected===m)renombrar(m,name);else select(m)};const location=document.createElement('small');location.style.color='#a8c9df';location.textContent=' '+(beds.find(b=>b.items.includes(m.uuid))?.name||'Sin cama');const eye=document.createElement('button');eye.className='ojo'+(m.visible?'':' apagado');eye.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';eye.setAttribute('aria-label',m.visible?'Ocultar pieza':'Mostrar pieza');eye.title='Mostrar/ocultar';eye.onclick=()=>{save();m.visible=!m.visible;updateList();if(bedMode)updateBedStage()};const swatch=document.createElement('span');swatch.className='muestra';const mat0=Array.isArray(m.material)?m.material[0]:m.material;swatch.style.background='#'+(mat0?.color?.getHexString?.()||'8aa');swatch.setAttribute('role','button');swatch.title='Color de impresión: toca para pintar toda la pieza';swatch.onclick=e=>{e.stopPropagation();abrirPaletaPieza(m,swatch)};const more=document.createElement('button');more.className='mas';more.textContent='⋮';more.setAttribute('aria-label','Opciones de '+m.name);more.onclick=()=>{select(m);window.dispatchEvent(new Event('bisturi-menu-pieza'))};row.append(swatch,name,location,eye,more);host.append(row)})}
+function updateList(){setTimeout(()=>window.dispatchEvent(new CustomEvent('bisturi-piezas')),0);scheduleAcceleration();try{refrescarMarcasCortes()}catch(e){console.warn(e)}const host=$('pieces');host.replaceChildren();if(!meshes.length){host.textContent='Sin piezas cargadas.';return}meshes.forEach((m,i)=>{const row=document.createElement('div');row.className='piece'+(selected===m?' selected':'')+(unirModo?.marcadas.includes(m)?' unir-marcada':'');row.dataset.i=i;const name=document.createElement('span');name.className='piece-name';name.textContent=`${i+1}. ${m.name}`;name.title=selected===m?'Toca para cambiar el nombre':'';name.onclick=()=>{if(selected===m)renombrar(m,name);else select(m)};const location=document.createElement('small');location.style.color='#a8c9df';location.textContent=' '+(beds.find(b=>b.items.includes(m.uuid))?.name||'Sin cama');const eye=document.createElement('button');eye.className='ojo'+(m.visible?'':' apagado');eye.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';eye.setAttribute('aria-label',m.visible?'Ocultar pieza':'Mostrar pieza');eye.title='Mostrar/ocultar';eye.onclick=()=>{save();m.visible=!m.visible;updateList();if(bedMode)updateBedStage()};const swatch=document.createElement('span');swatch.className='muestra';const mat0=Array.isArray(m.material)?m.material[0]:m.material;swatch.style.background='#'+(mat0?.color?.getHexString?.()||'8aa');swatch.setAttribute('role','button');swatch.title='Color de impresión: toca para pintar toda la pieza';swatch.onclick=e=>{e.stopPropagation();abrirPaletaPieza(m,swatch)};const more=document.createElement('button');more.className='mas';more.textContent='⋮';more.setAttribute('aria-label','Opciones de '+m.name);more.onclick=()=>{select(m);window.dispatchEvent(new Event('bisturi-menu-pieza'))};row.append(swatch,name,location,eye,more);host.append(row)})}
 // Doble toque con la herramienta Seleccionar: quita la selección de pieza.
 {let lastTap=null;let down=null;
 renderer.domElement.addEventListener('pointerdown',e=>{down=e.isPrimary?{x:e.clientX,y:e.clientY,t:performance.now()}:null;});
@@ -897,20 +933,80 @@ const ray=new THREE.Raycaster(),pointer=new THREE.Vector2();let start=null;rende
   }
   dragBed=null;orbit.enabled=true;refreshBeds();updateBedStage();return;
 } if(!start||start.id!==e.pointerId||Math.hypot(e.clientX-start.x,e.clientY-start.y)>8){start=null;return;}const r=renderer.domElement.getBoundingClientRect();pointer.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(pointer,camera);const hit=ray.intersectObjects(meshes.filter(m=>m.visible),false)[0];if(hit)select(hit.object);start=null});
-function download(data,name,mime){
-  // Safari/iOS: activar la descarga con un enlace conectado al documento y
-  // mantener el Blob URL un tiempo suficiente para que el navegador lo consuma.
-  const blob=data instanceof Blob?data:new Blob([data],{type:mime});
+// ---------- Guardar como en cualquier programa ----------
+// Computadora (Chrome/Edge): ventana «Guardar como» para elegir carpeta y nombre; varias piezas → se elige la carpeta una vez.
+// iPad/iPhone: menú compartir → «Guardar en Archivos». Otros navegadores: descarga normal (Chrome Android pregunta
+// dónde guardar si se activa «Preguntar dónde guardar los archivos» en sus ajustes de descargas).
+// Si el trabajo tardó y el navegador ya no acepta abrir la ventana, aparece una barra «Guardar» para tocarla.
+function descargaDirecta(blob,name){
   const url=URL.createObjectURL(blob);
   const a=document.createElement('a');
-  a.href=url;
-  a.download=name;
-  a.style.display='none';
+  a.href=url;a.download=name;a.style.display='none';
   document.body.appendChild(a);
-  try{a.click()}finally{
-    setTimeout(()=>{a.remove();URL.revokeObjectURL(url)},30000);
+  try{a.click()}finally{setTimeout(()=>{a.remove();URL.revokeObjectURL(url)},30000)}
+}
+const esIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const aBlob=(data,mime)=>data instanceof Blob?data:new Blob([data],{type:mime});
+const conGesto=()=>!navigator.userActivation||navigator.userActivation.isActive;
+function modoGuardar(n){
+  if(n>1&&window.showDirectoryPicker)return 'carpeta';
+  if(n===1&&window.showSaveFilePicker)return 'ventana';
+  if(esIOS&&navigator.canShare)return 'compartir';
+  return 'descarga';
+}
+function pedirToque(texto){
+  return new Promise(res=>{
+    document.getElementById('barraGuardar')?.remove();
+    const b=document.createElement('div');b.id='barraGuardar';b.className='guardar-barra';
+    b.innerHTML='<span></span><button class="primary">Guardar</button><button class="secondary">Cancelar</button>';
+    b.querySelector('span').textContent=texto;
+    const fin=v=>{b.remove();res(v)};
+    b.querySelector('.primary').onclick=()=>fin(true);b.querySelector('.secondary').onclick=()=>fin(false);
+    document.body.appendChild(b);
+  });
+}
+let colaGuardar=Promise.resolve();
+function guardarArchivos(lista){
+  const tarea=colaGuardar.then(()=>guardarYa(lista)).catch(e=>status('No se pudo guardar: '+e.message));
+  colaGuardar=tarea;return tarea;
+}
+async function guardarYa(lista){
+  const modo=modoGuardar(lista.length);
+  if(modo==='descarga'){for(const f of lista)descargaDirecta(f.blob,f.name);return true}
+  if(!conGesto()){
+    const t=lista.length>1?`${lista.length} archivos listos para guardar`:`«${lista[0].name}» listo para guardar`;
+    if(!await pedirToque(t)){status('Guardado cancelado.');return false}
+  }
+  try{
+    if(modo==='ventana'){
+      const f=lista[0],ext=(f.name.match(/\.[^.]+$/)||[''])[0],tipo=(f.blob.type||'application/octet-stream').split(';')[0];
+      const op={suggestedName:f.name,id:'bisturi3d'};
+      let h;
+      try{h=await showSaveFilePicker(ext?{...op,types:[{description:ext.slice(1).toUpperCase(),accept:{[tipo]:[ext]}}]}:op)}
+      catch(e){if(e.name!=='TypeError')throw e;h=await showSaveFilePicker(op)}
+      const w=await h.createWritable();await w.write(f.blob);await w.close();
+      status(`Guardado: ${h.name}`);return true;
+    }
+    if(modo==='carpeta'){
+      const dir=await showDirectoryPicker({id:'bisturi3d',mode:'readwrite'});
+      let existen=0;for(const f of lista){try{await dir.getFileHandle(f.name);existen++}catch{}}
+      if(existen&&!confirm(`${existen} archivo(s) ya existen en «${dir.name}». ¿Reemplazarlos?`)){status('Guardado cancelado.');return false}
+      for(const f of lista){const h=await dir.getFileHandle(f.name,{create:true});const w=await h.createWritable();await w.write(f.blob);await w.close()}
+      status(`Guardados ${lista.length} archivo(s) en la carpeta «${dir.name}».`);return true;
+    }
+    if(modo==='compartir'){
+      const files=lista.map(f=>new File([f.blob],f.name,{type:f.blob.type||'application/octet-stream'}));
+      if(!navigator.canShare({files})){for(const f of lista)descargaDirecta(f.blob,f.name);return true}
+      await navigator.share({files});
+      status(lista.length>1?`${lista.length} archivos enviados. Elige «Guardar en Archivos» para escoger la carpeta.`:'Archivo enviado. Elige «Guardar en Archivos» para escoger la carpeta.');return true;
+    }
+  }catch(e){
+    if(e.name==='AbortError'){status('Guardado cancelado.');return false}
+    // El navegador no deja abrir la ventana (por ejemplo, dentro de otra página): descarga normal.
+    for(const f of lista)descargaDirecta(f.blob,f.name);return true;
   }
 }
+function download(data,name,mime){return guardarArchivos([{blob:aBlob(data,mime),name}])}
 // Simplificación automática al abrir: los modelos muy pesados (escaneos, modelos hechos con IA) traen
 // muchos más triángulos de los que la impresora puede reproducir. Se unen triángulos donde la forma
 // casi no cambia, con un error máximo de media milésima del tamaño del modelo (menos de 0,1 mm en una figura de 15 cm).
@@ -918,7 +1014,7 @@ function download(data,name,mime){
 const SIMP_DESDE=Infinity,SIMP_TOLERANCIA=.0005,SIMP_MINIMO=80000;
 let trabajadorSimp=null,simpId=0;
 function simplificarGeometria(geo,objetivo,alAvanzar){
- trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261129b',import.meta.url),{type:'module'});
+ trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261129f',import.meta.url),{type:'module'});
  const id=++simpId,pos=geo.attributes.position,col=geo.attributes.color;
  const P=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){P[3*i]=pos.getX(i);P[3*i+1]=pos.getY(i);P[3*i+2]=pos.getZ(i)}
  let C=null;if(col){C=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){C[3*i]=col.getX(i);C[3*i+1]=col.getY(i);C[3*i+2]=col.getZ(i)}}
@@ -973,7 +1069,7 @@ function avisoSimplificado({antes,despues,horneadas},files,reabrir=null){
 async function loadFile(files,{original=false,agregar=false}={}){if(!files?.length)return;files=[...files];let simp=null;let cleanup=()=>{},missingTextures=null;status('Leyendo archivos locales…');try{
   const bundle=chooseModelBundle(files),file=bundle.main,ext=file.name.split('.').pop().toLowerCase();
   const buf=await file.arrayBuffer();let object;
-  if(ext==='stl'){const geo=new STLLoader().parse(buf);geo.computeVertexNormals();object=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color:0x58b7f6,roughness:.6,side:THREE.DoubleSide}));object.name=file.name.replace(/\.stl$/i,'')}
+  if(ext==='stl'){const geo=new STLLoader().parse(buf);geo.rotateX(-Math.PI/2);geo.computeVertexNormals();object=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color:0x58b7f6,roughness:.6,side:THREE.DoubleSide}));object.name=file.name.replace(/\.stl$/i,'')}
   else if(ext==='obj'){
     const source=new TextDecoder().decode(buf),loader=new OBJLoader();
     if(bundle.mtl){
@@ -997,7 +1093,7 @@ async function loadFile(files,{original=false,agregar=false}={}){if(!files?.leng
   }
   else if(ext==='glb'){const gltf=await new GLTFLoader().parseAsync(buf,'');object=gltf.scene}
   else if(ext==='fbx'){object=new FBXLoader().parse(buf,'')}
-  else if(ext==='3mf'){object=new ThreeMFLoader().parse(buf)}
+  else if(ext==='3mf'){object=new ThreeMFLoader().parse(buf);object.rotateX(-Math.PI/2)}// STL y 3MF traen Z hacia arriba (como Bambu): se ponen de pie
   else throw Error('Formato no admitido');
   if(!original)simp=await simplificarAuto(object);
   const marcaUndo=undo.length;prepare(object,file.name.replace(/\.[^.]+$/,''),agregar);
@@ -1041,13 +1137,13 @@ $('demoCactusBtn').onclick=()=>loadColorExample(sampleCactus,'Cactus','Ejemplo: 
 $('demoRocketBtn').onclick=()=>loadColorExample(sampleRocket,'Cohete','Ejemplo: cohete','Cohete con 5 colores (cuerpo, punta y aletas, ventanilla, tobera y llama). Prueba la Separación inteligente o la cuña en modo cilindro sobre la ventanilla.');$('demoPebbleBtn').onclick=loadPebbleExample;
 $('scaleBtn').onclick=()=>{if(!modelLoaded)return status('Primero carga un modelo.');const h=Number($('height').value);if(!Number.isFinite(h)||h<=0)return status('Introduce una altura válida en centímetros.');const box=new THREE.Box3().setFromObject(root),size=box.getSize(new THREE.Vector3());if(size.y<=0)return status('El modelo no tiene altura válida.');save();root.scale.multiplyScalar(h*10/size.y);fit();updateStats();status(`Altura ajustada proporcionalmente a ${h} cm (asumiendo unidades del modelo en mm).`)};
 document.querySelectorAll('.mode').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;document.querySelectorAll('.mode').forEach(x=>x.classList.toggle('active',x===b));updateStats();status('Modo '+mode+': las operaciones de segmentación se añadirán en próximas versiones.')});
-function setTool(t){if(t!=='Corte'&&!cambiandoCorte&&herramientaCorteActiva()){cambiandoCorte=true;try{if(cajonCorte)window.dispatchEvent(new CustomEvent('cajon-abierto',{detail:null}));if(window.bisturiInteligente?.activo&&!window.bisturiInteligente.cortando)window.bisturiInteligente.salir();if(window.bisturiCortePlano?.activo)window.bisturiCortePlano.activar(false);}finally{cambiandoCorte=false}}if(t!=='Pincel')bisturiPincel.ocultar();if(surfaceSelector.busy())cancelSurfaceWork();if(bedMode){leaveBed();}tool=t;(transform.detach(),gizmoTarget=null);if(t==='Mover'&&selected&&!explode)attachGizmo(selected);if(t==='Mover'&&explode)status('Reúne las piezas antes de moverlas para conservar su posición real.');$('selectTool').classList.toggle('active',t==='Seleccionar');$('moveTool').classList.toggle('active',t==='Mover');$('brushTool').classList.toggle('active',t==='Pincel');$('wandTool').classList.toggle('active',t==='Varita');updateStats()}
+function setTool(t){if(unirModo)salirUnir();if(t!=='Corte'&&!cambiandoCorte&&herramientaCorteActiva()){cambiandoCorte=true;try{if(cajonCorte)window.dispatchEvent(new CustomEvent('cajon-abierto',{detail:null}));if(window.bisturiInteligente?.activo&&!window.bisturiInteligente.cortando)window.bisturiInteligente.salir();if(window.bisturiCortePlano?.activo)window.bisturiCortePlano.activar(false);}finally{cambiandoCorte=false}}if(t!=='Pincel')bisturiPincel.ocultar();if(surfaceSelector.busy())cancelSurfaceWork();if(bedMode){leaveBed();}tool=t;(transform.detach(),gizmoTarget=null);if(t==='Mover'&&selected&&!explode)attachGizmo(selected);if(t==='Mover'&&explode)status('Reúne las piezas antes de moverlas para conservar su posición real.');$('selectTool').classList.toggle('active',t==='Seleccionar');$('moveTool').classList.toggle('active',t==='Mover');$('brushTool').classList.toggle('active',t==='Pincel');$('wandTool').classList.toggle('active',t==='Varita');updateStats()}
 // Herramientas de corte (bisturíes, cuña, corte por plano, Separación inteligente): mientras una está activa,
 // se apagan Seleccionar/Mover/Girar/Escalar (sin flechas en la pieza y sin que un toque cambie la selección).
 const HERR_CORTE=['bisturi','bisturiLibre','bisturiMagnetico','bisturiCurvo','bisturiCuna'];var cajonCorte=false,cambiandoCorte=false;
 function herramientaCorteActiva(){return cajonCorte||(!!window.bisturiInteligente?.activo&&!window.bisturiInteligente.cortando)||!!window.bisturiCortePlano?.activo}
 function sincronizarCorte(){if(cambiandoCorte)return;const on=herramientaCorteActiva();if(on&&tool!=='Corte'){cambiandoCorte=true;try{setTool('Corte')}finally{cambiandoCorte=false}}else if(!on&&tool==='Corte')setTool('Seleccionar');}
-window.addEventListener('cajon-abierto',e=>{cajonCorte=HERR_CORTE.includes(e.detail);setTimeout(sincronizarCorte,0)});
+window.addEventListener('cajon-abierto',e=>{if(e.detail&&unirModo)salirUnir();cajonCorte=HERR_CORTE.includes(e.detail);setTimeout(sincronizarCorte,0)});
 $('selectTool').onclick=()=>setTool('Seleccionar');$('moveTool').onclick=()=>setTool('Mover');transform.addEventListener('mouseDown',()=>save());let statsQueued=false;
 transform.addEventListener('objectChange',()=>{dirty=true;if(!statsQueued){statsQueued=true;requestAnimationFrame(()=>{statsQueued=false;updateStats();});}});
 // Resolución adaptable: mientras se gira la vista o se mueve una pieza se dibuja con menos píxeles.
@@ -2443,7 +2539,7 @@ function getProblems(b){
   }
   return problems;
 }
-function refreshBeds(){if(bedMode)updateBedStage();syncPlacementFields();const sel=$('bedSelect');sel.replaceChildren();beds.forEach(b=>{const o=document.createElement('option');o.value=b.id;o.textContent=`${b.name} · ${b.x}×${b.y}×${b.z} mm`;sel.append(o)});sel.value=String(activeBed);drawBed();const b=getBed();$('bedPieces').textContent=`Piezas asignadas: ${b.items.length} · ${b.items.map(id=>meshes.find(m=>m.uuid===id)?.name||'').join(', ')||'ninguna'}`}
+function refreshBeds(){try{const b=getBed();if(b)rehacerMesa(b.x,b.y)}catch{}if(bedMode)updateBedStage();syncPlacementFields();const sel=$('bedSelect');sel.replaceChildren();beds.forEach(b=>{const o=document.createElement('option');o.value=b.id;o.textContent=`${b.name} · ${b.x}×${b.y}×${b.z} mm`;sel.append(o)});sel.value=String(activeBed);drawBed();const b=getBed();$('bedPieces').textContent=`Piezas asignadas: ${b.items.length} · ${b.items.map(id=>meshes.find(m=>m.uuid===id)?.name||'').join(', ')||'ninguna'}`}
 function drawBed(){const c=$('bedCanvas'),ctx=c.getContext('2d'),b=getBed();if(!ctx||!b)return;const w=c.width,h=c.height;ctx.clearRect(0,0,w,h);ctx.fillStyle='#0e2035';ctx.fillRect(0,0,w,h);const pad=25,scale=Math.min((w-pad*2)/b.x,(h-pad*2)/b.y),ox=(w-b.x*scale)/2,oy=(h-b.y*scale)/2;
 ctx.fillStyle='#16374f';ctx.fillRect(ox,oy,b.x*scale,b.y*scale);ctx.strokeStyle='#58cfff';ctx.lineWidth=2;ctx.strokeRect(ox,oy,b.x*scale,b.y*scale);ctx.strokeStyle='#31546b';ctx.lineWidth=.65;
 for(let x=0;x<=b.x;x+=Math.max(10,Math.round(b.x/10/10)*10||10)){ctx.beginPath();ctx.moveTo(ox+x*scale,oy);ctx.lineTo(ox+x*scale,oy+b.y*scale);ctx.stroke()}
@@ -2510,7 +2606,7 @@ $('exportBed').onclick=()=>{
     }
     const audit=inspectBedExportClearance(before,after);
     if(audit.unverified>0&&!confirm(`${audit.unverified} distancias no se pudieron verificar por límite de geometría. ¿Descargar de todos modos?`))return;
-    for(const f of files)download(f.data,f.name,'model/stl');
+    guardarArchivos(files.map(f=>({blob:aBlob(f.data,'model/stl'),name:f.name})));
     status(`${files.length} STL preparados y descargados de ${b.name}. ${audit.compared} distancias verificadas. Comprueba las descargas múltiples en Safari.`);
   }catch(e){status('Exportación cancelada antes de descargar archivos: '+e.message)}
 };
@@ -2551,7 +2647,7 @@ function fit(){
   root.updateMatrixWorld(true);const box=new THREE.Box3().setFromObject(root);
   if(box.isEmpty()){orbit.target.set(0,0,0);camera.position.set(160,130,180);camera.updateProjectionMatrix();orbit.update();return;}
   const center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3()).length()||1,d=size*1.15;
-  orbit.target.copy(center);camera.position.copy(center).add(new THREE.Vector3(d*.55,d*.45,d*.7));camera.near=Math.max(d/1000,.01);camera.far=d*50;camera.updateProjectionMatrix();orbit.update();
+  orbit.target.copy(center);camera.position.copy(center).addScaledVector(new THREE.Vector3(0,.7,1).normalize(),d*1.1);camera.near=Math.max(d/1000,.01);camera.far=d*50;camera.updateProjectionMatrix();orbit.update();
 }
 function fitBed(){
   if(!bedMode)return;const visible=allBedsView?beds:[getBed()];if(!visible.length)return;
@@ -2832,7 +2928,7 @@ function setView(dir){
  if(bedMode)leaveBed();
  root.updateMatrixWorld(true);const box=new THREE.Box3().setFromObject(root);
  const c=box.isEmpty()?new THREE.Vector3():box.getCenter(new THREE.Vector3()),d=(box.isEmpty()?200:box.getSize(new THREE.Vector3()).length())*1.25;
- const dirs={frontal:[0,0,1],trasera:[0,0,-1],izquierda:[-1,0,0],derecha:[1,0,0],superior:[0,1,0],inferior:[0,-1,0],libre:[.55,.45,.7]};
+ const dirs={frontal:[0,0,1],trasera:[0,0,-1],izquierda:[-1,0,0],derecha:[1,0,0],superior:[0,1,0],inferior:[0,-1,0],libre:[0,.7,1]};
  const v=new THREE.Vector3(...(dirs[dir]||dirs.libre)).normalize();
  camera.up.set(0,1,0);if(dir==='superior')camera.up.set(0,0,-1);if(dir==='inferior')camera.up.set(0,0,1);
  orbit.target.copy(c);camera.position.copy(c).addScaledVector(v,d);camera.lookAt(c);camera.updateProjectionMatrix();orbit.update();
@@ -2850,20 +2946,59 @@ function eliminarPieza(m=selected){
  status(meshes.length?`Pieza «${m.name}» eliminada. Usa «Deshacer» para recuperarla.`:`Pieza «${m.name}» eliminada; el proyecto quedó vacío. Usa «Deshacer» para recuperarla.`);
 }
 window.addEventListener('keydown',e=>{if(e.key!=='Delete'||e.ctrlKey||e.metaKey||e.altKey)return;const t=e.target;if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;if(!selected)return;e.preventDefault();eliminarPieza()});
-function mergeVisiblePieces(){
- const list=meshes.filter(m=>m.visible);
- if(list.length<2){status('Para unir hacen falta al menos dos piezas visibles. Oculta con el ojo las que no quieras unir.');return;}
+function mergeVisiblePieces(){return unirPiezas(meshes.filter(m=>m.visible))}
+// ---------- «Unir piezas»: se marcan las piezas (en el modelo o en la lista) y se unen ----------
+// Un toque marca una pieza; dos toques seguidos la desmarcan. «Unir (n)» las junta; «Cancelar» sale.
+
+function pintarUnir(){
+ for(const c of [...cajasUnir.children]){cajasUnir.remove(c);c.geometry.dispose();c.material.dispose()}
+ if(unirModo)for(const m of unirModo.marcadas){const h=new THREE.BoxHelper(m,0xff8a1f);h.material.depthTest=false;h.renderOrder=20;cajasUnir.add(h)}
+ let b=$('barraUnir');
+ if(!unirModo){if(b)b.hidden=true;$('vUnir')?.classList.remove('activo');return}
+ if(!b){b=document.createElement('div');b.id='barraUnir';b.className='rueda-barra unir-barra';
+  b.innerHTML='<span class="rueda-titulo">Unir piezas</span><span class="unir-texto"></span><button type="button" class="unir-ok">Unir</button><button type="button" class="unir-cancelar secondary">Cancelar</button>';
+  for(const t of ['pointerdown','pointerup','pointermove'])b.addEventListener(t,e=>e.stopPropagation());
+  $('escenaVista').append(b);
+  b.querySelector('.unir-ok').onclick=()=>{const l=unirModo?.marcadas.filter(m=>meshes.includes(m))||[];if(l.length<2)return status('Toca al menos dos piezas para unirlas.');salirUnir(true);try{unirPiezas(l)}catch(e){status(e.message)}};
+  b.querySelector('.unir-cancelar').onclick=()=>{salirUnir();status('Unión cancelada; no se cambió nada.')};}
+ b.hidden=false;$('vUnir')?.classList.add('activo');const n=unirModo.marcadas.length;
+ b.querySelector('.unir-ok').textContent=`Unir (${n})`;b.querySelector('.unir-ok').disabled=n<2;
+ b.querySelector('.unir-texto').textContent=n?'':'toca las piezas';
+}
+function entrarUnir(){
+ if(bedMode||explode)return status('Regresa a la vista ensamblada antes de unir piezas.');
+ if(meshes.length<2)return status('Para unir hacen falta al menos dos piezas.');
+ unirModo={marcadas:selected&&meshes.includes(selected)?[selected]:[],ant:null};(transform.detach(),gizmoTarget=null);
+ pintarUnir();updateList();status('Unir piezas: toca las piezas que quieres juntar (en el modelo o en la lista). Dos toques seguidos desmarcan una.');
+}
+function salirUnir(callado){unirModo=null;pintarUnir();updateList()}
+function marcarUnir(m,doble){
+ if(!unirModo||!m)return;const l=unirModo.marcadas;
+ if(doble)unirModo.marcadas=l.filter(x=>x!==m);else if(!l.includes(m))l.push(m);
+ pintarUnir();updateList();const n=unirModo.marcadas.length;
+ status(n>1?`${n} piezas marcadas: pulsa «Unir (${n})» para juntarlas en «${unirModo.marcadas[0].name}».`:n?`Toca las otras piezas que quieres unir a «${unirModo.marcadas[0].name}».`:'Toca las piezas que quieres unir.');
+}
+function dobleUnir(clave,e){const a=unirModo.ant,doble=!!a&&a.clave===clave&&e.timeStamp-a.t<400;unirModo.ant=doble?null:{clave,t:e.timeStamp};return doble}
+{let ini=null;const cv=renderer.domElement;
+ cv.addEventListener('pointerdown',e=>{ini=unirModo?{x:e.clientX,y:e.clientY,t:performance.now()}:null},true);
+ cv.addEventListener('pointerup',e=>{if(!unirModo||!ini)return;const corto=performance.now()-ini.t<400&&Math.hypot(e.clientX-ini.x,e.clientY-ini.y)<8;ini=null;if(!corto)return;
+   e.stopImmediatePropagation();const hit=surfaceRaycast(e);if(!hit)return;let m=hit.object;while(m&&!meshes.includes(m))m=m.parent;if(m)marcarUnir(m,dobleUnir(m.uuid,e))},true);
+ $('pieces').addEventListener('click',e=>{if(!unirModo)return;const row=e.target.closest('.piece');if(!row||e.target.closest('.ojo,.muestra'))return;e.stopPropagation();e.preventDefault();const m=meshes[+row.dataset.i];if(m)marcarUnir(m,dobleUnir(m.uuid,e))},true);}
+// Une las piezas de la lista en una sola (la primera da el nombre y la posición). Conserva los colores de cada una.
+function unirPiezas(list){
+ if(list.length<2){status('Para unir hacen falta al menos dos piezas.');return;}
  if(bedMode||explode)throw Error('Regresa a la vista ensamblada antes de unir piezas.');
  save();(transform.detach(),gizmoTarget=null);clearSurfaceOverlays();root.updateMatrixWorld(true);
  const base=list[0],inv=base.matrixWorld.clone().invert(),parts=[],materials=[];let total=0;
  const v=new THREE.Vector3();
  list.forEach((m,k)=>{const g=m.geometry,p=g.getAttribute('position'),idx=g.index,n=idx?idx.count:p.count,arr=new Float32Array(n*3),mat=m.matrixWorld.clone().premultiply(inv);
   for(let i=0;i<n;i++){v.fromBufferAttribute(p,idx?idx.getX(i):i).applyMatrix4(mat);arr[3*i]=v.x;arr[3*i+1]=v.y;arr[3*i+2]=v.z;}
-  parts.push(arr);total+=n;const mm=Array.isArray(m.material)?m.material[0]:m.material;materials.push(mm);});
+  const lm=Array.isArray(m.material)?m.material:[m.material],grupos=g.groups.length?g.groups.map(x=>({start:x.start,count:Math.min(x.count,n-x.start),mi:Math.min(lm.length-1,x.materialIndex??0)})):[{start:0,count:n,mi:0}];
+  parts.push({arr,grupos,base:materials.length});total+=n;materials.push(...lm);});
  const pos=new Float32Array(total*3);let o=0;const geo=new THREE.BufferGeometry();
- parts.forEach((a,k)=>{pos.set(a,o*3);geo.addGroup(o,a.length/3,k);o+=a.length/3;});
+ parts.forEach(({arr,grupos,base})=>{pos.set(arr,o*3);for(const gr of grupos)if(gr.count>0)geo.addGroup(o+gr.start,gr.count,base+gr.mi);o+=arr.length/3;});
  geo.setAttribute('position',new THREE.BufferAttribute(pos,3));geo.computeVertexNormals();geo.computeBoundingBox();
- const merged=new THREE.Mesh(geo,materials);merged.name=base.name+' (unida)';merged.position.copy(base.position);merged.quaternion.copy(base.quaternion);merged.scale.copy(base.scale);
+ const merged=new THREE.Mesh(geo,materials);merged.name=base.name;merged.position.copy(base.position);merged.quaternion.copy(base.quaternion);merged.scale.copy(base.scale);
  base.parent.add(merged);basePositions.set(merged.uuid,merged.position.clone());originalMaterials.set(merged.uuid,merged.material);
  const first=meshes.indexOf(base);meshes.splice(first,1,merged);
  for(const m of list.slice(1)){meshes.splice(meshes.indexOf(m),1);m.removeFromParent();}
@@ -3248,7 +3383,7 @@ async function abrirVista(){
     if(await v.iniciar()){
       if(vistaHerr!==v){v.terminar(false);return false}
       vistaActiva=v;v.fijar(cantidadVista);avisarVista(true,cantidadVista);
-      status(v.texto||'Vista previa del corte lista: marca «Demostración» y mueve el deslizador para ver las piezas separadas. «Hacer el corte» corta; Explosión cierra la vista.');return true}
+      status(v.texto||'Vista previa del corte lista: toca «Demostración» y mueve el deslizador para ver las piezas separadas. «Hacer el corte» corta; Explosión cierra la vista.');return true}
     if(!/No se pudo|Primero|Solo hay/.test($('status').textContent))status('Con lo que hay ahora no se separaría ninguna pieza: ajusta el corte y vuelve a probar.');
     return false;
   })();
@@ -3454,6 +3589,7 @@ window.bisturi={
  setTransformMode(mode){transform.setMode(mode);if(tool!=='Mover')setTool('Mover');else if(selected&&!explode&&!bedMode)attachGizmo(selected);},
  get transformMode(){return transform.mode},
  mergeVisiblePieces(){try{mergeVisiblePieces()}catch(e){status(e.message)}},
+ modoUnir(){if(unirModo){salirUnir();status('Unión cancelada.')}else entrarUnir()},
  eliminarPieza(){try{eliminarPieza()}catch(e){console.error(e);status('No se pudo eliminar la pieza: '+e.message)}},
  quitarEncastre(){try{quitarEncastre()}catch(e){console.error(e);status('No se pudo quitar el encastre: '+e.message)}},
  modelSize(){root.updateMatrixWorld(true);const b=new THREE.Box3().setFromObject(root);return b.isEmpty()?null:b.getSize(new THREE.Vector3());},

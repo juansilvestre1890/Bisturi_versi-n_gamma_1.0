@@ -249,7 +249,10 @@ function procesarCuerpo(m, origen, { plano, huellas, profundidad, sentido, tipo,
 
 // Separa la pieza en cuerpos (dos cuerpos que se tocan, como sombrero y tallo, no se mezclan)
 // y aplica cada encastre al cuerpo cuya cara de corte lo contiene.
-export function aplicarEncastreExacto(soup, opciones) {
+// Con partes superpuestas (cohete: punta metida en el cuerpo), un alojamiento puede atravesar una
+// parte delgada: si otra parte en ese punto lo recibe entero y bien, a la delgada se le resta el
+// alojamiento con una operación booleana (opciones.restar) y queda con un hueco pasante tapado por la otra.
+export async function aplicarEncastreExacto(soup, opciones) {
   const s = soldar(soup), base = s.malla, comp = componentes(base, topologia(base));
   const grupos = Array.from({ length: comp.n }, () => []);
   for (let f = 0; f < comp.id.length; f++) grupos[comp.id[f]].push(f);
@@ -266,15 +269,95 @@ export function aplicarEncastreExacto(soup, opciones) {
       destino[k] = llenos;
     } else destino[k] = [llenos[0]];
   });
-  const pos = [], tri = [], fuente = []; let cambio = 0, esperado = 0;
+  const num = (msg, mias) => msg.replace(/(encastre|alojamiento) (\d+)/, (_, w, j) => `${w} ${opciones.huellas.indexOf(mias[j - 1]) + 1}`);
+  // 1) Cada cuerpo con su método exacto; los superpuestos que fallen quedan pendientes.
+  const res = cuerpos.map(() => null), errores = cuerpos.map(() => null), exacto = cuerpos.map(() => false);
   cuerpos.forEach((c, i) => {
     const mias = opciones.huellas.filter((_, k) => destino[k].includes(i)), varios = opciones.huellas.some((_, k) => destino[k].includes(i) && destino[k].length > 1);
+    if (!mias.length) { res[i] = { pos: c.m.pos, tri: c.m.tri, fuente: c.origen, cambioVolumen: 0, volumenEsperado: 0 }; return; }
+    try { res[i] = procesarCuerpo(c.m, c.origen, { ...opciones, huellas: mias, superpuesto: varios }); exacto[i] = true; }
+    catch (e) {
+      const msg = num(e.message, mias) + (varios ? ' (el modelo tiene partes superpuestas en ese punto)' : '');
+      if (!varios || !opciones.restar || opciones.tipo !== 'hueco') throw Error(msg);
+      errores[i] = { msg, mias };
+    }
+  });
+  // 2) Cada alojamiento debe quedar entero y con su pared en al menos una de las partes.
+  opciones.huellas.forEach((_, k) => {
+    if (destino[k].length > 1 && !destino[k].some(i => exacto[i])) throw Error(errores[destino[k].find(i => errores[i])].msg);
+  });
+  // 3) A las partes pendientes se les resta el alojamiento (hueco pasante, tapado por la otra parte).
+  const n = norm(opciones.plano.normal).map(x => x * opciones.sentido);
+  for (let i = 0; i < cuerpos.length; i++) {
+    if (!errores[i]) continue;
+    const c = cuerpos[i]; let prismas;
+    // un pelo más ancho (0.05 mm) para que sus paredes no coincidan con las del alojamiento de la otra parte
+    const ensanchar = h => { const c = [0, 1, 2].map(k => h.reduce((a, p) => a + p[k], 0) / h.length); return h.map(p => { const d = sub(p, c), l = Math.hypot(...d) || 1; return p.map((x, k) => x + d[k] / l * 0.05); }); };
+    try { prismas = errores[i].mias.map(h => Array.isArray(h) ? prismaSuelto(ensanchar(h), n, -0.5, opciones.profundidad) : solidoAnillos({ base: ensanchar(h.base), tope: ensanchar(h.tope) }, n)); } catch (e) { throw Error(errores[i].msg); }
     let r;
-    if (mias.length) { try { r = procesarCuerpo(c.m, c.origen, { ...opciones, huellas: mias, superpuesto: varios }); } catch (e) { throw Error(e.message.replace(/(encastre|alojamiento) (\d+)/, (_, w, j) => `${w} ${opciones.huellas.indexOf(mias[j - 1]) + 1}`) + (varios ? ' (el modelo tiene partes superpuestas en ese punto)' : '')); } cambio += r.cambioVolumen; esperado += r.volumenEsperado; }
-    else r = { pos: c.m.pos, tri: c.m.tri, fuente: c.origen };
+    try { r = await opciones.restar({ pos: c.m.pos, tri: c.m.tri, fuente: c.origen }, prismas, opciones.fuenteNueva ?? c.origen[0]); }
+    catch (e) { throw Error(errores[i].msg); }
+    if (!r || !analizar(soldar(sopaDe(r)).malla).cerrada) throw Error(errores[i].msg);
+    const v0 = Math.abs(volumen(c.m)), v1 = Math.abs(volumen(soldar(sopaDe(r)).malla)), vp = prismas.reduce((a, p) => a + Math.abs(volumen(p)), 0);
+    if (!(v1 < v0 && v0 - v1 <= vp * 1.02 + 1e-3)) throw Error(errores[i].msg);
+    // pared: el alojamiento no debe quedar cerca de la superficie de esta parte que da al exterior
+    paredSuperpuesta(c, i, cuerpos, errores[i].mias.map(h => Array.isArray(h) ? h : h.base), n, opciones);
+    res[i] = { pos: r.pos, tri: r.tri, fuente: r.fuente, cambioVolumen: v1 - v0, volumenEsperado: 0 };
+  }
+  const pos = [], tri = [], fuente = []; let cambio = 0, esperado = 0;
+  res.forEach(r => {
+    cambio += r.cambioVolumen; esperado += r.volumenEsperado;
     const b = pos.length / 3; for (const x of r.pos) pos.push(x); for (const t of r.tri) tri.push(t + b); for (const f of r.fuente) fuente.push(f);
   });
   return { pos: Float32Array.from(pos), tri: Uint32Array.from(tri), fuente: Int32Array.from(fuente), cambioVolumen: cambio, volumenEsperado: esperado };
+}
+// Sólido cerrado entre el anillo de la cara (un poco hacia fuera) y el anillo del fondo (cola de milano).
+function solidoAnillos({ base, tope }, n) {
+  const L = base.length; if (!tope || tope.length !== L) throw Error('Forma no admitida.');
+  const pos = [], add = p => { pos.push(p[0], p[1], p[2]); return pos.length / 3 - 1; };
+  const ib = base.map(p => add([p[0] - n[0] * 0.5, p[1] - n[1] * 0.5, p[2] - n[2] * 0.5]));
+  const unicos = new Map(), it = tope.map(p => { const k = p.join(','); if (!unicos.has(k)) unicos.set(k, add(p)); return unicos.get(k); });
+  const tri = [];
+  for (let i = 0; i < L; i++) { const a = ib[i], b = ib[(i + 1) % L], c = it[(i + 1) % L], d = it[i]; tri.push(a, b, c); if (c !== d) tri.push(a, c, d); }
+  const guia = Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], u = norm(cross(n, guia)), v = norm(cross(n, u)), P = i => [pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]];
+  const anillo = it.filter((x, i) => x !== it[(i + L - 1) % L]);
+  const tb = earcut(ib.flatMap(i => [dot(P(i), u), dot(P(i), v)]), null, 2), tt = earcut(anillo.flatMap(i => [dot(P(i), u), dot(P(i), v)]), null, 2);
+  for (let k = 0; k < tb.length; k += 3) tri.push(ib[tb[k]], ib[tb[k + 2]], ib[tb[k + 1]]);
+  for (let k = 0; k < tt.length; k += 3) tri.push(anillo[tt[k]], anillo[tt[k + 1]], anillo[tt[k + 2]]);
+  const r = orientar({ pos: Float32Array.from(pos), tri: Uint32Array.from(tri) }).malla;
+  if (!analizar(r).cerrada) throw Error('Forma no admitida.');
+  return r;
+}
+const sopaDe = r => { const o = new Float32Array(r.tri.length * 3); for (let i = 0; i < r.tri.length; i++) for (let k = 0; k < 3; k++) o[3 * i + k] = r.pos[3 * r.tri[i] + k]; return o; };
+// ¿p dentro de la malla cerrada m? (paridad de cruces de un rayo inclinado)
+function dentroMalla(p, m) {
+  const d = norm([0.5773, 0.5774, 0.5775]); let c = 0;
+  for (let f = 0; f < m.tri.length; f += 3) {
+    const a = [m.pos[3 * m.tri[f]], m.pos[3 * m.tri[f] + 1], m.pos[3 * m.tri[f] + 2]], b = [m.pos[3 * m.tri[f + 1]], m.pos[3 * m.tri[f + 1] + 1], m.pos[3 * m.tri[f + 1] + 2]], cc = [m.pos[3 * m.tri[f + 2]], m.pos[3 * m.tri[f + 2] + 1], m.pos[3 * m.tri[f + 2] + 2]];
+    const e1 = sub(b, a), e2 = sub(cc, a), h = cross(d, e2), det = dot(e1, h); if (Math.abs(det) < 1e-12) continue;
+    const inv = 1 / det, sv = sub(p, a), u = dot(sv, h) * inv; if (u < 0 || u > 1) continue;
+    const q = cross(sv, e1), v = dot(d, q) * inv; if (v < 0 || u + v > 1) continue;
+    if (dot(e2, q) * inv > 1e-9) c++;
+  }
+  return (c & 1) === 1;
+}
+// Pared mínima de un alojamiento pasante en una parte superpuesta: se mide contra las caras de esa parte
+// que no quedan dentro de otra parte (las de dentro no se imprimen).
+function paredSuperpuesta(c, i, cuerpos, huellas, n, { muro = 1.2, profundidad, plano }) {
+  const P0 = plano.point, m = c.m, V = j => [m.pos[3 * j], m.pos[3 * j + 1], m.pos[3 * j + 2]];
+  const muestras = [];
+  for (const h of huellas) { const L = h.length; for (const t of [0.25, 0.5, 0.75, 1]) for (let j = 0; j < L; j += Math.max(1, Math.floor(L / 16))) muestras.push(h[j].map((x, k) => x + n[k] * profundidad * t)); }
+  const lo = [0, 1, 2].map(k => Math.min(...muestras.map(p => p[k])) - muro), hi = [0, 1, 2].map(k => Math.max(...muestras.map(p => p[k])) + muro);
+  const otros = cuerpos.filter((_, j) => j !== i).map(x => x.m), cerca = [];
+  for (let f = 0; f < m.tri.length; f += 3) {
+    const a = V(m.tri[f]), b = V(m.tri[f + 1]), cc = V(m.tri[f + 2]);
+    if ([0, 1, 2].some(k => Math.max(a[k], b[k], cc[k]) < lo[k] || Math.min(a[k], b[k], cc[k]) > hi[k])) continue;
+    const cen = [0, 1, 2].map(k => (a[k] + b[k] + cc[k]) / 3);
+    if (Math.abs(dot(sub(cen, P0), norm(plano.normal))) < 1e-3) continue; // cara del corte
+    if (otros.some(o => dentroMalla(cen, o))) continue;
+    cerca.push([a, b, cc]);
+  }
+  for (const p of muestras) for (const [a, b, cc] of cerca) { const d = distTri(p, a, b, cc); if (d < muro) throw Error(`El alojamiento queda a solo ${d.toFixed(2)} mm del exterior en una parte superpuesta (mínimo ${muro} mm). Muévelo hacia el centro o redúcelo.`); }
 }
 
 /** Prisma cerrado independiente (pasador suelto) con base en el plano P0 + desplazamiento. */

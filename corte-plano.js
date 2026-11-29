@@ -12,7 +12,8 @@ export function setupCortePlano(ctx) {
   // ---------- botones sobre la vista ----------
   const ejes = document.createElement('div');
   ejes.className = 'cp-ejes'; ejes.hidden = true;
-  ejes.innerHTML = ['X', 'Y', 'Z'].map(a => `<button type="button" data-eje="${a}" title="Plano perpendicular al eje ${a}">${a}</button>`).join('');
+  // Nombres como en Bambu Studio (Z hacia arriba): el eje interno Y se muestra como Z y el Z como Y.
+  ejes.innerHTML = [['X', 'X'], ['Z', 'Y'], ['Y', 'Z']].map(([a, n]) => `<button type="button" data-eje="${a}" title="Plano perpendicular al eje ${n}">${n}</button>`).join('');
   const cortar = document.createElement('button');
   cortar.type = 'button'; cortar.className = 'cp-cortar'; cortar.hidden = true; cortar.textContent = 'Hacer el corte';
   caja.append(ejes, cortar);
@@ -81,7 +82,8 @@ export function setupCortePlano(ctx) {
     ocupado = true; cortar.disabled = true;
     try {
       const r = await ctx.cutWithPlanes([{ normal, point: centro, cuadrado: { centro: centro.toArray(), u: u.toArray(), w: w.toArray(), mitad, mitadW } }], objetivos());
-      if (!r.hechos) ctx.status('El plano no separó ninguna parte. Muévelo o agrándalo para que atraviese la pieza de lado a lado.');
+      if (!r.hechos) { if (!r.parciales) ctx.status('El plano no separó ninguna parte. Muévelo o agrándalo para que atraviese la pieza de lado a lado.'); }
+      else if (r.parciales === r.hechos) ctx.status('Corte parcial hecho: la pieza todavía no se separa. Lo ya cortado se ve en naranja; cuando hagas los cortes que faltan, se separará.');
       else ctx.status(`Corte hecho: ahora hay ${r.piezas} pieza(s).` + (r.avisos.length ? ' El modelo tiene partes que se cruzan; revisa las piezas en el laminador.' : ''));
     } catch (err) { console.error(err); ctx.status('No se pudo cortar: ' + err.message); }
     finally { ocupado = false; cortar.disabled = false; }

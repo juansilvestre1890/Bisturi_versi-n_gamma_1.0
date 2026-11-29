@@ -361,8 +361,8 @@ export function setupBisturi(ctx) {
   // Hace todos los cortes: primero los planos rectos y después los doblados (como la cuña).
   async function cortarTodo() {
     const rectos = planos.filter(p => !p.quiebre), doblados = planos.filter(p => p.quiebre);
-    const marca = ctx.marcaDeshacer?.() ?? 0; let hechos = 0, avisos = [], ultimoError = '';
-    if (rectos.length) { const r = await ctx.cutWithPlanes(rectos.map(p => ({ normal: p.normal, point: p.point, cuadrado: p.cuadrado })), objetivos()); hechos += r.hechos; avisos = r.avisos; }
+    const marca = ctx.marcaDeshacer?.() ?? 0; let hechos = 0, avisos = [], ultimoError = '', parciales = 0;
+    if (rectos.length) { const r = await ctx.cutWithPlanes(rectos.map(p => ({ normal: p.normal, point: p.point, cuadrado: p.cuadrado })), objetivos()); hechos += r.hechos; avisos = r.avisos; parciales = r.parciales || 0; }
     for (const pl of doblados) {
       const geo = cuerpoDoblado(pl), d = Math.max(.01, pl.A.distanceTo(pl.B) * 1e-3), alternativas = [[d, d * .7], [-d * .6, d * 1.3]].map(([x, y]) => { const g = cuerpoDoblado(pl, x, y); return { hueco: g, pieza: g }; });
       const bb = geo.boundingBox, lista = ctx.meshes.filter(m => m.visible && new THREE.Box3().setFromObject(m).intersectsBox(bb));
@@ -373,7 +373,7 @@ export function setupBisturi(ctx) {
       geo.dispose(); for (const a of alternativas) a.hueco.dispose();
     }
     ctx.unirDeshacer?.(marca);
-    return { hechos, avisos, ultimoError, piezas: ctx.meshes.length };
+    return { hechos, avisos, ultimoError, piezas: ctx.meshes.length, parciales };
   }
   const vista = ctx.vistaPorCorte(async () => {
     if (!planos.length) { ctx.status('Primero dibuja al menos una línea sobre la figura.'); return false; }
@@ -381,7 +381,7 @@ export function setupBisturi(ctx) {
     if (r.hechos) grupoPlanos.visible = false;
     return r.hechos > 0;
   });
-  vista.texto = 'Vista previa del corte lista: marca «Demostración» y mueve el deslizador para ver las piezas separadas. «Hacer el corte plano» corta; un toque en la vista vuelve a dibujar.';
+  vista.texto = 'Vista previa del corte lista: toca «Demostración» y mueve el deslizador para ver las piezas separadas. «Hacer el corte plano» corta; un toque en la vista vuelve a dibujar.';
   const vistaOrig = vista.terminar.bind(vista);
   vista.terminar = conservar => { grupoPlanos.visible = true; const r = vistaOrig(conservar); if (conservar) borrarPlanos(); actualizarBarraEdicion(); return r; };
   $('bisturiCortar').onclick = async () => {
@@ -393,6 +393,7 @@ export function setupBisturi(ctx) {
     try {
       const r = await cortarTodo();
       if (!r.hechos) ctx.status(r.ultimoError ? 'No se pudo cortar: ' + r.ultimoError : 'Ningún plano separó una parte. Dibuja la línea atravesando de lado a lado la parte que quieres cortar.');
+      else if (r.parciales === r.hechos) { borrarPlanos(); ctx.status('Corte parcial hecho: la pieza todavía no se separa. Lo ya cortado se ve en naranja; cuando hagas los cortes que faltan, se separará.'); }
       else { borrarPlanos(); ctx.status(`Corte hecho: ${r.hechos} corte(s); ahora hay ${r.piezas} pieza(s).` + (r.avisos.length ? ` El plano ${r.avisos.join(', ')} encontró partes que se cruzan en el modelo; revisa esas piezas en el laminador.` : '')); }
     } catch (e) { console.error(e); ctx.status('No se pudo cortar: ' + e.message); }
     finally { ocupado = false; $('bisturiCortar').disabled = false; }

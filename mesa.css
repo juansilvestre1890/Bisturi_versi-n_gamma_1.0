@@ -445,3 +445,12 @@ body.demo-oculta #separador{display:none!important}
 .si-barra .si-cortar.activo{background:#ff8a1f;color:#1b0e00;border-color:#ffb066}
 .escena-vista:has(.si-barra.si-cortando:not([hidden])) .cp-cortar{bottom:var(--alto-si,130px)}
 .escena-vista:has(.si-barra.si-cortando:not([hidden])) .separador{bottom:var(--alto-si,130px)}
+.vistas .boton-demo[hidden]{display:none}
+#separador .sep-demo{display:none}
+.si-chip{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.si-chip.arrastrando{position:relative;z-index:3;transform-origin:center;box-shadow:0 8px 20px #000a;outline:2px solid #ffb066;opacity:.95}
+.piece.unir-marcada{outline:2px solid #ff8a1f;outline-offset:-2px}
+.unir-barra{border-color:#ff8a1f}
+.guardar-barra{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:10000;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 12px;width:min(560px,calc(100% - 24px));padding:10px 12px;border-radius:14px;background:#071631f0;border:1px solid #39c0ff;box-shadow:0 12px 32px #0009;color:#dcecff;font-weight:700;font-size:14px}
+.guardar-barra span{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
+.guardar-barra button{padding:6px 14px;margin:0}

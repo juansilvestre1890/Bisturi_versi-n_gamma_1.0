@@ -70,7 +70,7 @@ function crearPaneles() {
   $('bedViewSlot')?.replaceWith($('viewBed3D'));
   paneles.piezas = { titulo: 'Gestionar piezas', nodos: [
     grupo('Pieza seleccionada', [boton('Eliminar pieza', () => api()?.eliminarPieza(), 'secondary full eliminar-pieza')], 'Se puede recuperar con Deshacer. En computadora también funciona la tecla Supr.'),
-    grupo('Rellenar huecos', [boton('Rellenar el hueco de una rueda o un marco', () => { cerrar?.(); api()?.rellenarRueda(); }, 'secondary full')], 'Toca después el borde que rodea el hueco (neumático, llanta, marco cuadrado…): se agrega una placa fina con la forma del hueco que tapa rayos, rejas o partes muy finas para que se puedan imprimir.'),
+    grupo('Placa de relleno', [boton('Placa de relleno', () => { cerrar?.(); api()?.rellenarRueda(); }, 'secondary full')], 'Toca después el borde que rodea el hueco (neumático, llanta, marco cuadrado…): se agrega una placa fina con la forma del hueco que tapa rayos, rejas o partes muy finas para que se puedan imprimir.'),
     grupo(null, seccion('Camas de impresión', almacen.querySelector('aside.right'))),
     grupo(null, seccion('Posición y giro', almacen.querySelector('aside.right')))
   ] };
@@ -148,7 +148,8 @@ function dibujarEjes() {
     const tx = 2 * (qy * vz - qz * vy), ty = 2 * (qz * vx - qx * vz), tz = 2 * (qx * vy - qy * vx);
     return [vx + qw * tx + (qy * tz - qz * ty), vy + qw * ty + (qz * tx - qx * tz), vz + qw * tz + (qx * ty - qy * tx)];
   };
-  const ejes = [['X', [1, 0, 0], '#ff4d5e'], ['Y', [0, 1, 0], '#3ee07a'], ['Z', [0, 0, 1], '#3d8bff']].map(([n, v, col]) => [n, rot(v), col]).sort((a, b) => a[1][2] - b[1][2]);
+  // Ejes como en Bambu Studio: Z hacia arriba, Y hacia el fondo de la cama.
+  const ejes = [['X', [1, 0, 0], '#ff4d5e'], ['Y', [0, 0, -1], '#3ee07a'], ['Z', [0, 1, 0], '#3d8bff']].map(([n, v, col]) => [n, rot(v), col]).sort((a, b) => a[1][2] - b[1][2]);
   const s = c.width, m = s / 2, L = s * 0.32;
   ctx.clearRect(0, 0, s, s);
   for (const [n, v, col] of ejes) {
@@ -278,7 +279,8 @@ function montar() {
   menuVista.addEventListener('click', e => { const b = e.target.closest('[data-modo]'); if (!b) return; api()?.setModoVista(b.dataset.modo); cerrarMenuVista(); actualizarDatos?.(); });
   document.addEventListener('click', e => { if (!menuVista.hidden && !menuVista.contains(e.target)) cerrarMenuVista(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !menuVista.hidden) cerrarMenuVista(); });
-  $('vUnir').onclick = () => api()?.mergeVisiblePieces();
+  // «Unir piezas»: se marcan las piezas a unir (como «Unir» de la Separación inteligente).
+  $('vUnir').onclick = () => api()?.modoUnir();
   // Deslizador de explosión: aparece con el botón Explosión y en las herramientas de corte.
   // «Demostración»: con la casilla marcada, el usuario separa las piezas con el deslizador.
   // Sin marcar, el deslizador no funciona y las piezas quedan juntas (en las herramientas de corte
@@ -515,10 +517,15 @@ function montar() {
     const el = $('escenaVista');
     try { document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen?.(); } catch (_) {}
   };
-  // Botón «Demostración» de la barra de vistas: muestra u oculta la barra «Separar piezas / Demostración».
-  { const b = $('botonDemo'); let ver = false; try { ver = localStorage.getItem('bisturiVerDemo') === '1'; } catch (e) {}
-    const poner = v => { ver = v; document.body.classList.toggle('demo-oculta', !v); b?.classList.toggle('activa', v); b?.setAttribute('aria-pressed', String(v)); try { localStorage.setItem('bisturiVerDemo', v ? '1' : '0'); } catch (e) {} };
-    poner(ver); if (b) b.onclick = () => poner(!ver); }
+  // Botón «Demostración» de la barra de vistas: enciende o apaga la demostración (antes era una casilla).
+  // Con la demostración encendida se ve la barra «Separar piezas» con su deslizador; apagada, se oculta.
+  { const b = $('botonDemo'), casilla = $('separarDemo'), sep = $('separador');
+    const pintar = () => { const on = !!casilla.checked; document.body.classList.toggle('demo-oculta', !on); b?.classList.toggle('activa', on); b?.setAttribute('aria-pressed', String(on)); };
+    if (b) b.onclick = () => { casilla.checked = !casilla.checked; casilla.dispatchEvent(new Event('change')); pintar(); };
+    casilla.addEventListener('change', pintar); window.addEventListener('bisturi-explosion', () => setTimeout(pintar, 0));
+    // El botón solo aparece cuando hay algo que separar (Separación inteligente o vista previa de un corte).
+    const sincronizar = () => { if (b) b.hidden = sep.hidden; pintar(); };
+    new MutationObserver(sincronizar).observe(sep, { attributes: true, attributeFilter: ['hidden'] }); sincronizar(); }
   document.querySelectorAll('[data-vista]').forEach(b => b.onclick = () => {
     api()?.setView(b.dataset.vista);
     document.querySelectorAll('[data-vista]').forEach(x => x.classList.toggle('activa', x === b));

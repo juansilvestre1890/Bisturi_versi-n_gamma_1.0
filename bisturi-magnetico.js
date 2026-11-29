@@ -299,7 +299,7 @@ export function setupBisturiMagnetico(ctx) {
     return true;
   }
   const vista = ctx.vistaPorCorte(cortarAhora);
-  vista.texto = 'Vista previa: así quedaría la pieza. Pulsa «Hacer el corte» para separarla o desmarca «Demostración».';
+  vista.texto = 'Vista previa: así quedaría la pieza. Pulsa «Hacer el corte» para separarla o apaga «Demostración».';
   const vI = vista.iniciar.bind(vista), vT = vista.terminar.bind(vista);
   vista.iniciar = async () => { const ok = await vI(); if (ok) for (const o of [linea, zona]) o.visible = false; return ok; };
   vista.terminar = c => { const r = vT(c); if (!c && datos && ctx.meshes.includes(datos.mesh)) dibujar(); return r; };
