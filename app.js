@@ -26,7 +26,7 @@ import {recoverBedLayout,assertBedLayoutRoundTrip} from './bed-project-roundtrip
 import {bedViewTransition,captureBedPlacementState} from './bed-view-switch.js';
 import {sliceMeshByWorldPlane} from './plane-cut.js';
 import {setupCortePlano} from './corte-plano.js?v=20261129j';
-import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261129f';
+import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261130b';
 import {setupBisturiMagnetico} from './bisturi-magnetico.js?v=20261129d';
 import {setupBisturiCurvo,setupBisturiCuna} from './bisturi-curvo.js?v=20261123b';
 import {setupBisturi} from './bisturi-herramientas.js?v=20261129d';
@@ -1014,7 +1014,7 @@ function download(data,name,mime){return guardarArchivos([{blob:aBlob(data,mime)
 const SIMP_DESDE=Infinity,SIMP_TOLERANCIA=.0005,SIMP_MINIMO=80000;
 let trabajadorSimp=null,simpId=0;
 function simplificarGeometria(geo,objetivo,alAvanzar){
- trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261129f',import.meta.url),{type:'module'});
+ trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261130b',import.meta.url),{type:'module'});
  const id=++simpId,pos=geo.attributes.position,col=geo.attributes.color;
  const P=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){P[3*i]=pos.getX(i);P[3*i+1]=pos.getY(i);P[3*i+2]=pos.getZ(i)}
  let C=null;if(col){C=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){C[3*i]=col.getX(i);C[3*i+1]=col.getY(i);C[3*i+2]=col.getZ(i)}}
@@ -1135,9 +1135,9 @@ function loadColorExample(f,nombre,titulo,msg){const h=f(),{mesh}=meshFromSoup(h
 $('demoSnowmanBtn').onclick=()=>loadColorExample(sampleSnowman,'Muñeco de nieve','Ejemplo: muñeco de nieve','Muñeco de nieve con 4 colores (cuerpo, sombrero con ojos y botones, bufanda y nariz). Prueba la Separación inteligente: la bufanda rodea el cuello.');
 $('demoCactusBtn').onclick=()=>loadColorExample(sampleCactus,'Cactus','Ejemplo: cactus en maceta','Cactus en maceta con 5 colores (cactus, maceta, tierra, flor y centro). Prueba el Bisturí curvo en un brazo o los encastres entre cactus y maceta.');
 $('demoRocketBtn').onclick=()=>loadColorExample(sampleRocket,'Cohete','Ejemplo: cohete','Cohete con 5 colores (cuerpo, punta y aletas, ventanilla, tobera y llama). Prueba la Separación inteligente o la cuña en modo cilindro sobre la ventanilla.');$('demoPebbleBtn').onclick=loadPebbleExample;
-$('scaleBtn').onclick=()=>{if(!modelLoaded)return status('Primero carga un modelo.');const h=Number($('height').value);if(!Number.isFinite(h)||h<=0)return status('Introduce una altura válida en centímetros.');const box=new THREE.Box3().setFromObject(root),size=box.getSize(new THREE.Vector3());if(size.y<=0)return status('El modelo no tiene altura válida.');save();root.scale.multiplyScalar(h*10/size.y);fit();updateStats();status(`Altura ajustada proporcionalmente a ${h} cm (asumiendo unidades del modelo en mm).`)};
+$('scaleBtn').onclick=()=>{if(!modelLoaded)return status('Primero carga un modelo.');const enCm=unidadMedida()==='cm',h0=Number($('height').value),h=enCm?h0:h0/10;if(!Number.isFinite(h)||h<=0)return status(`Introduce una altura válida en ${enCm?'centímetros':'milímetros'}.`);const box=new THREE.Box3().setFromObject(root),size=box.getSize(new THREE.Vector3());if(size.y<=0)return status('El modelo no tiene altura válida.');save();root.scale.multiplyScalar(h*10/size.y);fit();updateStats();status(`Altura ajustada proporcionalmente a ${h0} ${enCm?'cm':'mm'} (asumiendo unidades del modelo en mm).`)};
 document.querySelectorAll('.mode').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;document.querySelectorAll('.mode').forEach(x=>x.classList.toggle('active',x===b));updateStats();status('Modo '+mode+': las operaciones de segmentación se añadirán en próximas versiones.')});
-function setTool(t){if(unirModo)salirUnir();if(t!=='Corte'&&!cambiandoCorte&&herramientaCorteActiva()){cambiandoCorte=true;try{if(cajonCorte)window.dispatchEvent(new CustomEvent('cajon-abierto',{detail:null}));if(window.bisturiInteligente?.activo&&!window.bisturiInteligente.cortando)window.bisturiInteligente.salir();if(window.bisturiCortePlano?.activo)window.bisturiCortePlano.activar(false);}finally{cambiandoCorte=false}}if(t!=='Pincel')bisturiPincel.ocultar();if(surfaceSelector.busy())cancelSurfaceWork();if(bedMode){leaveBed();}tool=t;(transform.detach(),gizmoTarget=null);if(t==='Mover'&&selected&&!explode)attachGizmo(selected);if(t==='Mover'&&explode)status('Reúne las piezas antes de moverlas para conservar su posición real.');$('selectTool').classList.toggle('active',t==='Seleccionar');$('moveTool').classList.toggle('active',t==='Mover');$('brushTool').classList.toggle('active',t==='Pincel');$('wandTool').classList.toggle('active',t==='Varita');updateStats()}
+function setTool(t){if(unirModo)salirUnir();if(medir)salirMedir();if(t!=='Corte'&&!cambiandoCorte&&herramientaCorteActiva()){cambiandoCorte=true;try{if(cajonCorte)window.dispatchEvent(new CustomEvent('cajon-abierto',{detail:null}));if(window.bisturiInteligente?.activo&&!window.bisturiInteligente.cortando)window.bisturiInteligente.salir();if(window.bisturiCortePlano?.activo)window.bisturiCortePlano.activar(false);}finally{cambiandoCorte=false}}if(t!=='Pincel')bisturiPincel.ocultar();if(surfaceSelector.busy())cancelSurfaceWork();if(bedMode){leaveBed();}tool=t;(transform.detach(),gizmoTarget=null);if(t==='Mover'&&selected&&!explode)attachGizmo(selected);if(t==='Mover'&&explode)status('Reúne las piezas antes de moverlas para conservar su posición real.');$('selectTool').classList.toggle('active',t==='Seleccionar');$('moveTool').classList.toggle('active',t==='Mover');$('brushTool').classList.toggle('active',t==='Pincel');$('wandTool').classList.toggle('active',t==='Varita');updateStats()}
 // Herramientas de corte (bisturíes, cuña, corte por plano, Separación inteligente): mientras una está activa,
 // se apagan Seleccionar/Mover/Girar/Escalar (sin flechas en la pieza y sin que un toque cambie la selección).
 const HERR_CORTE=['bisturi','bisturiLibre','bisturiMagnetico','bisturiCurvo','bisturiCuna'];var cajonCorte=false,cambiandoCorte=false;
@@ -3400,7 +3400,258 @@ setupBisturi({THREE,scene,camera,renderer,orbit,root,status,detectFreeZone,apply
   busy:()=>bedMode||explode||xray,cutWithPlanes,cutFreeShape,vistaPorCorte,marcaDeshacer:()=>undo.length,unirDeshacer:n=>{if(undo.length>n+1)undo.splice(n+1)},registrarVista:v=>{if(vistaHerr===v)return;if(vistaActiva)cerrarVista(false);vistaHerr=v;avisarVista(false)},soltarVista:v=>{if(vistaHerr!==v)return;if(vistaActiva)cerrarVista(false);vistaHerr=null;avisarVista(false)},cerrarVista,abrirVista,rehacerVista,get enVista(){return !!vistaActiva},
   raycastTargets:()=>meshes.filter(m=>m.visible)});
 setupCortePlano({THREE,scene,camera,renderer,orbit,TransformControls,status,vistaPorCorte,registrarVista:v=>{if(vistaHerr===v)return;if(vistaActiva)cerrarVista(false);vistaHerr=v;avisarVista(false)},soltarVista:v=>{if(vistaHerr!==v)return;if(vistaActiva)cerrarVista(false);vistaHerr=null;avisarVista(false)},cerrarVista,abrirVista,rehacerVista,get enVista(){return !!vistaActiva},get meshes(){return meshes},get selected(){return selected},busy:()=>bedMode||explode||xray,cutWithPlanes});
-const ctxIntel={THREE,scene,camera,renderer,orbit,TransformControls,status,get modoVista(){return modoVista()},ocupadoSinVista:()=>bedMode||explode,registrarVista:v=>{if(vistaHerr===v)return;if(vistaActiva)cerrarVista(false);vistaHerr=v;avisarVista(false)},soltarVista:v=>{if(vistaHerr!==v)return;if(vistaActiva)cerrarVista(false);vistaHerr=null;avisarVista(false)},cerrarVista,abrirVista,rehacerVista,get enVista(){return !!vistaActiva},soupInFrame,faceColorKeys,faceMaterials,
+// ---------- Separación inteligente: tapa con la estrategia de la cuña ----------
+// Cuando la tapa cosida no es segura (bordes muy torcidos, como un pelo rizado), se arma un sólido cerrado
+// con la forma de la zona —arriba un poco por fuera del modelo, abajo metido hacia dentro y paredes por el
+// borde— y se resta del modelo con la misma operación booleana del Bisturí cuña: lo que queda dentro es la
+// pieza y el resto queda con el hueco exacto. Si el sólido se sale del modelo, esa parte no corta nada.
+let bvhLib=null;
+// ---------- Textura después de cortar ----------
+// Los modelos con textura (imagen pegada, como el .glb de una figura) guardan coordenadas de textura por
+// vértice. Los cortes arman piezas nuevas sin esas coordenadas y se veían negras. Aquí se recuperan: cada
+// triángulo de la pieza se busca en la malla original (por sus vértices, o el más cercano si el corte lo
+// partió) y toma sus coordenadas. Las tapas del corte (material sin textura) quedan de color liso.
+const fuentesUV=new Map(); // textura (uuid) → lista de mallas originales con coordenadas
+function registrarFuentesUV(){
+  for(const m of meshes){
+    const g=m.geometry,uv=g?.attributes?.uv;if(!uv)continue;
+    const mats=Array.isArray(m.material)?m.material:[m.material];
+    for(const mt of mats){const t=mt?.map;if(!t)continue;let l=fuentesUV.get(t.uuid);if(!l)fuentesUV.set(t.uuid,l=[]);
+      if(!l.some(f=>f.pos===g.attributes.position.array))l.push({pos:g.attributes.position.array,idx:g.index?g.index.array:null,uv:uv.array,listo:null})}
+  }
+}
+// Índices de la malla original: vértice por posición exacta y triángulos de cada vértice.
+function prepararFuente(F){
+  if(F.listo)return F.listo;
+  const P=F.pos,I=F.idx,nT=(I?I.length:P.length/3)/3,nV=P.length/3;
+  let mn=[Infinity,Infinity,Infinity],mx=[-Infinity,-Infinity,-Infinity];for(let i=0;i<P.length;i++){const k=i%3;if(P[i]<mn[k])mn[k]=P[i];if(P[i]>mx[k])mx[k]=P[i]}
+  const esc=[0,1,2].map(k=>131000/((mx[k]-mn[k])||1));
+  const clave=(x,y,z)=>Math.round((x-mn[0])*esc[0])*17179869184+Math.round((y-mn[1])*esc[1])*131072+Math.round((z-mn[2])*esc[2]);
+  const porPos=new Map();for(let v=0;v<nV;v++){const k=clave(P[3*v],P[3*v+1],P[3*v+2]);const e=porPos.get(k);if(e===undefined)porPos.set(k,v);else if(Array.isArray(e))e.push(v);else porPos.set(k,[e,v])}
+  const vtx=(t,k)=>I?I[3*t+k]:3*t+k;
+  const cuenta=new Uint32Array(nV+1);for(let t=0;t<nT;t++)for(let k=0;k<3;k++)cuenta[vtx(t,k)+1]++;
+  for(let v=0;v<nV;v++)cuenta[v+1]+=cuenta[v];
+  const lista=new Uint32Array(nT*3),pos=cuenta.slice(0,nV);for(let t=0;t<nT;t++)for(let k=0;k<3;k++)lista[pos[vtx(t,k)]++]=t;
+  let bvh=null;
+  if(bvhLib?.MeshBVH){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(P,3));if(I)g.setIndex(new THREE.BufferAttribute(I.slice(),1));bvh=new bvhLib.MeshBVH(g,{indirect:true})}
+  return F.listo={clave,porPos,vtx,ini:cuenta,lista,bvh,nT};
+}
+let restaurandoUV=false;
+async function restaurarTexturas(){
+  if(restaurandoUV)return;restaurandoUV=true;let reloj=false;
+  try{
+    registrarFuentesUV();
+    const pend=meshes.filter(m=>{if(m.geometry?.attributes?.uv)return false;const mats=Array.isArray(m.material)?m.material:[m.material];return mats.some(mt=>mt?.map&&fuentesUV.has(mt.map.uuid))});
+    if(!pend.length)return;
+    if(!bvhLib)bvhLib=await import('three-mesh-bvh').catch(()=>null);
+    espera(true,'Recuperando la textura…');reloj=true;await pintarEspera();
+    for(const m of pend){try{await restaurarUV(m)}catch(e){console.warn('Textura:',e)}}
+  }finally{restaurandoUV=false;if(reloj)espera(false)}
+}
+async function restaurarUV(m){
+  const mats=Array.isArray(m.material)?m.material:[m.material];
+  let g=m.geometry;const conTextura=i=>!!mats[i]?.map;
+  const tex=mats.find(mt=>mt?.map)?.map;const fuentes=fuentesUV.get(tex.uuid)||[];if(!fuentes.length)return;
+  const ng=g.index?g.toNonIndexed():g;const P=ng.attributes.position.array,n=P.length/9,uv=new Float32Array(n*6);
+  // Fuente: la que contiene exactamente más vértices de muestra de la pieza.
+  let F=fuentes[0],L=prepararFuente(F);
+  if(fuentes.length>1){let mejor=-1;for(const f of fuentes){const l=prepararFuente(f);let c=0;for(let i=0;i<Math.min(n*3,600);i+=7)if(l.porPos.has(l.clave(P[3*i],P[3*i+1],P[3*i+2])))c++;if(c>mejor){mejor=c;F=f;L=l}}}
+  const FU=F.uv,FP=F.pos;
+  const triDe=new Int32Array(n).fill(-1);
+  if(ng.groups.length){for(const gr of ng.groups)if(conTextura(gr.materialIndex??0))for(let t=gr.start/3;t<(gr.start+gr.count)/3;t++)triDe[t]=0}else if(conTextura(0))triDe.fill(0);
+  const q=new THREE.Vector3(),cp={point:new THREE.Vector3(),distance:0,faceIndex:-1};
+  const idsDe=k=>{const e=L.porPos.get(k);return e===undefined?null:Array.isArray(e)?e:[e]};
+  const v0=new THREE.Vector3(),v1=new THREE.Vector3(),v2=new THREE.Vector3(),bar=new THREE.Vector3(),tri=new THREE.Triangle();
+  for(let t=0;t<n;t++){
+    if(triDe[t]<0)continue;
+    // 1) el mismo triángulo de la malla original (los vértices no cambian donde el corte no pasó)
+    const ids=[0,1,2].map(k=>idsDe(L.clave(P[9*t+3*k],P[9*t+3*k+1],P[9*t+3*k+2])));
+    let hecho=false;
+    if(ids[0]&&ids[1]&&ids[2]){
+      buscar:for(const a of ids[0])for(let j=L.ini[a];j<L.ini[a+1];j++){const T=L.lista[j];const tv=[L.vtx(T,0),L.vtx(T,1),L.vtx(T,2)];
+        if(ids[1].some(b=>tv.includes(b))&&ids[2].some(c=>tv.includes(c))){
+          for(let k=0;k<3;k++){const w=tv.find(x=>ids[k].includes(x));uv[6*t+2*k]=FU[2*w];uv[6*t+2*k+1]=FU[2*w+1]}hecho=true;break buscar}}
+    }
+    if(hecho||!L.bvh)continue;
+    // 2) triángulo partido por el corte: se usa el triángulo original más cercano y se interpola en él
+    q.set((P[9*t]+P[9*t+3]+P[9*t+6])/3,(P[9*t+1]+P[9*t+4]+P[9*t+7])/3,(P[9*t+2]+P[9*t+5]+P[9*t+8])/3);
+    const r=L.bvh.closestPointToPoint(q,cp);if(!r||cp.faceIndex<0)continue;
+    const T=cp.faceIndex,a=L.vtx(T,0),b=L.vtx(T,1),c=L.vtx(T,2);
+    v0.fromArray(FP,3*a);v1.fromArray(FP,3*b);v2.fromArray(FP,3*c);tri.set(v0,v1,v2);
+    for(let k=0;k<3;k++){q.fromArray(P,9*t+3*k);tri.getBarycoord(q,bar);
+      uv[6*t+2*k]=bar.x*FU[2*a]+bar.y*FU[2*b]+bar.z*FU[2*c];uv[6*t+2*k+1]=bar.x*FU[2*a+1]+bar.y*FU[2*b+1]+bar.z*FU[2*c+1]}
+  }
+  ng.setAttribute('uv',new THREE.BufferAttribute(uv,2));
+  if(ng!==g){ng.boundsTree=null;m.geometry=ng;g.dispose()}
+  scheduleAcceleration?.();
+}
+window.addEventListener('bisturi-piezas',()=>{setTimeout(restaurarTexturas,30)});
+async function cortarConCunaSep(malla,mask,col,Dpref,reintentar=null){
+  const TL=()=>{};
+  if(!bvhLib)bvhLib=await import('three-mesh-bvh').catch(()=>null);
+  const P=malla.pos,T=malla.tri,nf=T.length/3,nV=P.length/3;
+  // Las manchitas sueltas (islas del mismo color con menos del 2 % del área de la isla mayor)
+  // no se cortan: se quedan en el resto con su color.
+  {const padre=new Int32Array(nf).fill(-1),raiz=x=>{while(padre[x]!==x)x=padre[x]=padre[padre[x]];return x};
+   const porV=new Map();for(let f=0;f<nf;f++)if(mask[f]){padre[f]=f;for(let k=0;k<3;k++){const v=T[3*f+k],g=porV.get(v);if(g===undefined)porV.set(v,f);else{const x=raiz(f),y=raiz(g);if(x!==y)padre[x]=y}}}
+   const areaF=f=>{const a=T[3*f],b=T[3*f+1],c=T[3*f+2],ux=P[3*b]-P[3*a],uy=P[3*b+1]-P[3*a+1],uz=P[3*b+2]-P[3*a+2],wx=P[3*c]-P[3*a],wy=P[3*c+1]-P[3*a+1],wz=P[3*c+2]-P[3*a+2];return Math.hypot(uy*wz-uz*wy,uz*wx-ux*wz,ux*wy-uy*wx)/2};
+   const area=new Map();let maxA=0;for(let f=0;f<nf;f++)if(mask[f]){const r=raiz(f);area.set(r,(area.get(r)||0)+areaF(f))}for(const A of area.values())maxA=Math.max(maxA,A);
+   const lim=maxA*.02;let quedan=0;for(let f=0;f<nf;f++)if(mask[f]){if(area.get(raiz(f))<lim)mask[f]=0;else quedan++}
+   if(!quedan)return {piezas:[{lado:'resto',malla,color:col}],cuna:'manchas'};}
+  // Sin las manchitas, la tapa normal muchas veces ya sale bien.
+  if(reintentar&&mask.some((x,i)=>x)){try{const r=reintentar(mask);if(r){r.cuna='sin manchas';TL('reintento ok');return r}}catch(e){TL('reintento falla: '+e.message.slice(0,60))}}
+  // Normales por vértice y vecinos dentro de la zona.
+  const vn=new Float64Array(nV*3);
+  for(let f=0;f<nf;f++){const a=T[3*f],b=T[3*f+1],c=T[3*f+2];
+    const ux=P[3*b]-P[3*a],uy=P[3*b+1]-P[3*a+1],uz=P[3*b+2]-P[3*a+2],wx=P[3*c]-P[3*a],wy=P[3*c+1]-P[3*a+1],wz=P[3*c+2]-P[3*a+2];
+    const nx=uy*wz-uz*wy,ny=uz*wx-ux*wz,nz=ux*wy-uy*wx;for(const v of [a,b,c]){vn[3*v]+=nx;vn[3*v+1]+=ny;vn[3*v+2]+=nz}}
+  const vec=new Map();const une=(a,b)=>{let l=vec.get(a);if(!l)vec.set(a,l=[]);l.push(b)};
+  for(let f=0;f<nf;f++)if(mask[f])for(let k=0;k<3;k++){une(T[3*f+k],T[3*f+(k+1)%3]);une(T[3*f+(k+1)%3],T[3*f+k])}
+  const norm=v=>{const l=Math.hypot(vn[3*v],vn[3*v+1],vn[3*v+2])||1;vn[3*v]/=l;vn[3*v+1]/=l;vn[3*v+2]/=l};
+  for(let v=0;v<nV;v++)norm(v);
+  const zona=[...vec.keys()];
+  // Normales suavizadas: el fondo no se dobla sobre sí mismo en zonas muy rizadas.
+  for(let it=0;it<8;it++){const nuevo=new Float64Array(zona.length*3);
+    zona.forEach((v,i)=>{let x=vn[3*v],y=vn[3*v+1],z=vn[3*v+2];for(const w of vec.get(v)){x+=vn[3*w];y+=vn[3*w+1];z+=vn[3*w+2]}nuevo[3*i]=x;nuevo[3*i+1]=y;nuevo[3*i+2]=z});
+    zona.forEach((v,i)=>{vn[3*v]=nuevo[3*i];vn[3*v+1]=nuevo[3*i+1];vn[3*v+2]=nuevo[3*i+2];norm(v)})}
+  let mn=[Infinity,Infinity,Infinity],mx=[-Infinity,-Infinity,-Infinity];for(let i=0;i<P.length;i++){const k=i%3;if(P[i]<mn[k])mn[k]=P[i];if(P[i]>mx[k])mx[k]=P[i]}
+  const diag=Math.hypot(mx[0]-mn[0],mx[1]-mn[1],mx[2]-mn[2]);
+  // Medidas relativas al tamaño de la pieza (el modelo puede venir en metros o en milímetros).
+  const D=Dpref>0?Dpref:diag*.03,e=diag*.0015;
+  // El modelo con un grupo por color (sirve para los rayos, la revisión y, si hace falta, la operación booleana).
+  const orden=[...Array(nf).keys()].sort((a,b)=>col[a]-col[b]),idxM=new Uint32Array(nf*3),cols=[];
+  orden.forEach((f,i)=>{idxM[3*i]=T[3*f];idxM[3*i+1]=T[3*f+1];idxM[3*i+2]=T[3*f+2]});
+  const geoM=new THREE.BufferGeometry();geoM.setAttribute('position',new THREE.Float32BufferAttribute(Float32Array.from(P),3));geoM.setIndex(new THREE.BufferAttribute(idxM,1));
+  for(let i=0;i<nf;){const c=col[orden[i]];let j=i;while(j<nf&&col[orden[j]]===c)j++;geoM.addGroup(3*i,3*(j-i),cols.length);cols.push(c);i=j}
+  const bvh=bvhLib?.MeshBVH?new bvhLib.MeshBVH(geoM,{maxLeafTris:3,indirect:true}):null;if(bvh)geoM.boundsTree=bvh;
+  // Grosor del modelo bajo cada punto: la cuña nunca llega a menos de la mitad del grosor.
+  const prof=new Float64Array(nV).fill(D);
+  if(bvh){const ray=new THREE.Ray(),o=new THREE.Vector3(),d=new THREE.Vector3();
+    for(const v of zona){d.set(-vn[3*v],-vn[3*v+1],-vn[3*v+2]);o.set(P[3*v],P[3*v+1],P[3*v+2]).addScaledVector(d,diag*1e-4);ray.set(o,d);
+      const h=bvh.raycastFirst(ray,THREE.DoubleSide);if(h)prof[v]=Math.max(Math.min(D,h.distance*.45),Math.min(D,diag*.004))}}
+  for(let it=0;it<4;it++){const nuevo=zona.map(v=>{let s=prof[v],n=1;for(const w of vec.get(v)){s+=prof[w];n++}return Math.min(prof[v],s/n)});zona.forEach((v,i)=>prof[v]=nuevo[i])}
+  const aristas=new Set(),cl=(a,b)=>a*nV+b;
+  for(let f=0;f<nf;f++)if(mask[f])for(let k=0;k<3;k++)aristas.add(cl(T[3*f+k],T[3*f+(k+1)%3]));
+  const cuentaCol=new Map();for(let f=0;f<nf;f++){const m=cuentaCol.get(col[f])||[0,0];m[mask[f]?0:1]++;cuentaCol.set(col[f],m)}
+  const mayor=k=>[...cuentaCol].sort((a,b)=>b[1][k]-a[1][k])[0][0],cP=mayor(0),cR=mayor(1);
+
+  // 1) Cuña cosida (rápida): la zona tal cual arriba, el fondo metido hacia dentro y paredes desde el borde.
+  //    Se acepta solo si el fondo y las paredes no tocan ninguna otra parte del modelo.
+  {
+    const nuevo=new Int32Array(nV).fill(-1);let n2=nV;for(const v of zona)nuevo[v]=n2++;
+    const pos=new Float32Array(n2*3);pos.set(P);
+    for(const v of zona){const w=nuevo[v];for(let k=0;k<3;k++)pos[3*w+k]=P[3*v+k]-prof[v]*vn[3*v+k]}
+    const pieza=[],resto=[],colP=[],colR=[],extra=[];
+    for(let f=0;f<nf;f++){const a=T[3*f],b=T[3*f+1],c=T[3*f+2];
+      if(!mask[f]){resto.push(a,b,c);colR.push(col[f]);continue}
+      pieza.push(a,b,c);colP.push(col[f]);const A=nuevo[a],B=nuevo[b],C=nuevo[c];
+      pieza.push(C,B,A);colP.push(cP);resto.push(A,B,C);colR.push(cR);extra.push(A,B,C);
+      for(const [x,y] of [[a,b],[b,c],[c,a]]){if(aristas.has(cl(y,x)))continue;const X=nuevo[x],Y=nuevo[y];
+        pieza.push(y,x,X,y,X,Y);colP.push(cP,cP);resto.push(X,x,y,Y,X,y);colR.push(cR,cR);extra.push(y,x,X,y,X,Y)}}
+    let choca=!bvh;
+    if(bvh&&bvhLib.ExtendedTriangle){
+      const t1=new bvhLib.ExtendedTriangle(),caja=new THREE.Box3(),V=(i,out)=>out.set(pos[3*i],pos[3*i+1],pos[3*i+2]);
+      const ix=geoM.index.array;
+      for(let i=0;i<extra.length&&!choca;i+=3){
+        const a=extra[i],b=extra[i+1],c=extra[i+2];V(a,t1.a);V(b,t1.b);V(c,t1.c);t1.needsUpdate=true;
+        caja.makeEmpty().expandByPoint(t1.a).expandByPoint(t1.b).expandByPoint(t1.c);
+        bvh.shapecast({intersectsBounds:bx=>bx.intersectsBox(caja),intersectsTriangle:(tri,ti)=>{
+          const p=ix[3*ti],q=ix[3*ti+1],r=ix[3*ti+2];
+          if(p===a||p===b||p===c||q===a||q===b||q===c||r===a||r===b||r===c)return false;
+          if(tri.intersectsTriangle(t1)){choca=true;return true}return false}});
+      }
+    }
+    TL(choca?'cosida choca':'cosida ok');
+    if(!choca){
+      const compactar=(tri,cc)=>{const mapa=new Int32Array(n2).fill(-1),lista=[];const t=Uint32Array.from(tri,v=>{if(mapa[v]<0){mapa[v]=lista.length;lista.push(v)}return mapa[v]});
+        const p=new Float32Array(lista.length*3);lista.forEach((v,i)=>{p[3*i]=pos[3*v];p[3*i+1]=pos[3*v+1];p[3*i+2]=pos[3*v+2]});return {malla:{pos:p,tri:t},color:Int16Array.from(cc)}};
+      geoM.dispose();
+      const P1=compactar(pieza,colP),R1=compactar(resto,colR);
+      return {piezas:[{lado:'seleccion',malla:P1.malla,color:P1.color},{lado:'resto',malla:R1.malla,color:R1.color}],cuna:'cosida'};
+    }
+  }
+
+  // 2) Cuña con operación booleana (como el Bisturí cuña): sólido cerrado que asoma un poco por fuera;
+  //    lo que queda dentro es la pieza y el resto queda con el hueco exacto. Para que sea rápida en mallas
+  //    grandes, la operación se hace solo con las caras cercanas a la cuña; las lejanas pasan tal cual al resto.
+  const csg=await loadCSG();
+  // La zona puede tener varias islas sueltas (manchas del mismo color): cada grupo de islas cercanas
+  // se resuelve por separado, con solo las caras de su alrededor.
+  const padre=new Int32Array(nf).fill(-1),raiz=x=>{while(padre[x]!==x)x=padre[x]=padre[padre[x]];return x};
+  {const porV=new Map();for(let f=0;f<nf;f++)if(mask[f]){padre[f]=f;for(let k=0;k<3;k++){const v=T[3*f+k],g=porV.get(v);if(g===undefined)porV.set(v,f);else{const x=raiz(f),y=raiz(g);if(x!==y)padre[x]=y}}}}
+  const islas=new Map();for(let f=0;f<nf;f++)if(mask[f]){const r=raiz(f);let l=islas.get(r);if(!l)islas.set(r,l=[]);l.push(f)}
+  const q=new THREE.Vector3(),grupos=[...islas.values()].map(caras=>{const b=new THREE.Box3();for(const f of caras)for(let k=0;k<3;k++){const v=T[3*f+k];b.expandByPoint(q.set(P[3*v],P[3*v+1],P[3*v+2]));b.expandByPoint(q.set(P[3*v]-prof[v]*vn[3*v],P[3*v+1]-prof[v]*vn[3*v+1],P[3*v+2]-prof[v]*vn[3*v+2]))}
+    b.expandByScalar(Math.max(diag*.012,b.getSize(q).length()*.15));return {caras,b}});
+  // Se juntan los grupos cuyas cajas se tocan.
+  for(let cambio=true;cambio;){cambio=false;for(let i=0;i<grupos.length;i++)for(let j=i+1;j<grupos.length;j++)if(grupos[i].b.intersectsBox(grupos[j].b)){grupos[i].caras.push(...grupos[j].caras);grupos[i].b.union(grupos[j].b);grupos.splice(j,1);j--;cambio=true}}
+  const dueño=new Int32Array(nf).fill(-1),tb=new THREE.Box3();
+  for(let f=0;f<nf;f++){tb.makeEmpty();for(let k=0;k<3;k++){const v=T[3*f+k];tb.expandByPoint(q.set(P[3*v],P[3*v+1],P[3*v+2]))}for(let g=0;g<grupos.length;g++)if(tb.intersectsBox(grupos[g].b)){dueño[f]=g;break}}
+  const sopaP=[],cP2=[],sopaR=[],cR2=[];
+  const ray=new THREE.Ray(),dirs=[new THREE.Vector3(.31,.82,.48).normalize(),new THREE.Vector3(-.67,.21,.71).normalize(),new THREE.Vector3(.52,-.63,-.57).normalize()];
+  const dentro=(x,y,z)=>{let n=0;for(const d of dirs){ray.origin.set(x,y,z);ray.direction.copy(d);const h=bvh.raycastFirst(ray,THREE.DoubleSide);if(h&&h.face&&d.dot(h.face.normal)>0)n++}return n>=2};
+  const ev=new csg.Evaluator();ev.attributes=['position'];ev.useGroups=true;
+  let nCand=0;
+  for(let g=0;g<grupos.length;g++){
+    if(g%4===0)await new Promise(r=>setTimeout(r,0));
+    const enG=new Uint8Array(nf);for(const f of grupos[g].caras)enG[f]=1;
+    // Cuña de este grupo: arriba un poco por fuera, abajo hacia dentro y paredes por el borde.
+    const idx=new Map(),vs=[];for(const f of grupos[g].caras)for(let k=0;k<3;k++){const v=T[3*f+k];if(!idx.has(v)){idx.set(v,vs.length);vs.push(v)}}
+    const nS=vs.length,sp=new Float32Array(nS*6);
+    vs.forEach((v,i)=>{for(let k=0;k<3;k++){sp[3*i+k]=P[3*v+k]+e*vn[3*v+k];sp[3*(nS+i)+k]=P[3*v+k]-prof[v]*vn[3*v+k]}});
+    const st=[];
+    for(const f of grupos[g].caras){const a=T[3*f],b=T[3*f+1],c=T[3*f+2],A=idx.get(a),B=idx.get(b),C=idx.get(c);
+      st.push(A,B,C, nS+C,nS+B,nS+A);
+      for(const [x,y] of [[a,b],[b,c],[c,a]]){if(aristas.has(cl(y,x)))continue;const X=idx.get(x),Y=idx.get(y);st.push(Y,X,nS+X, Y,nS+X,nS+Y)}}
+    const geoS=new THREE.BufferGeometry();geoS.setAttribute('position',new THREE.BufferAttribute(sp,3));geoS.setIndex(st);geoS.addGroup(0,st.length,0);
+    // Caras cercanas de este grupo, con un grupo por color.
+    const ordenN=orden.filter(f=>dueño[f]===g),idxN=new Uint32Array(ordenN.length*3),colsN=[];
+    ordenN.forEach((f,i)=>{idxN[3*i]=T[3*f];idxN[3*i+1]=T[3*f+1];idxN[3*i+2]=T[3*f+2]});
+    const geoN=new THREE.BufferGeometry();geoN.setAttribute('position',geoM.attributes.position);geoN.setIndex(new THREE.BufferAttribute(idxN,1));
+    for(let i=0;i<ordenN.length;){const c=col[ordenN[i]];let j=i;while(j<ordenN.length&&col[ordenN[j]]===c)j++;geoN.addGroup(3*i,3*(j-i),colsN.length);colsN.push(c);i=j}
+    const matsN=colsN.map(c=>{const m=new THREE.MeshBasicMaterial();m.userData.col=c;return m}),matS=new THREE.MeshBasicMaterial();matS.userData.col=-1;
+    const An=new csg.Brush(geoN,matsN),S=new csg.Brush(geoS,[matS]);An.updateMatrixWorld(true);S.updateMatrixWorld(true);
+    const [rI,rD,rU]=ev.evaluate(An,S,[csg.INTERSECTION,csg.SUBTRACTION,csg.ADDITION],[new csg.Brush(),new csg.Brush(),new csg.Brush()]);
+    const recorrer=(res,fn)=>{const gg=res.geometry,p=gg.attributes.position,ix=gg.index,n=(ix?ix.count:p.count)/3,mats=Array.isArray(res.material)?res.material:[res.material];
+      const colDe=new Int32Array(n).fill(-1);for(const gr of gg.groups){const c=mats[gr.materialIndex??0]?.userData?.col;for(let f=gr.start/3;f<Math.min(n,(gr.start+gr.count)/3);f++)colDe[f]=c??-1}
+      for(let f=0;f<n;f++){const t=[];for(let k=0;k<3;k++){const v=ix?ix.getX(3*f+k):3*f+k;t.push(p.getX(v),p.getY(v),p.getZ(v))}fn(t,colDe[f])}};
+    const cand=[];
+    recorrer(rI,(t,c)=>{if(c>=0){sopaP.push(...t);cP2.push(c)}else cand.push(t)});
+    recorrer(rD,(t,c)=>{if(c>=0){sopaR.push(...t);cR2.push(c)}});
+    recorrer(rU,(t,c)=>{if(c<0)cand.push(t)});
+    for(const r of [rI,rD,rU])r.geometry.dispose();geoS.dispose();geoN.setIndex(null);An.geometry.boundsTree=null;
+    // Las caras de la cuña se clasifican contra el modelo COMPLETO: las de dentro son la tapa de las dos piezas.
+    nCand+=cand.length;
+    for(const t of cand){
+      if(!dentro((t[0]+t[3]+t[6])/3,(t[1]+t[4]+t[7])/3,(t[2]+t[5]+t[8])/3))continue;
+      sopaP.push(...t);cP2.push(cP);
+      sopaR.push(t[0],t[1],t[2],t[6],t[7],t[8],t[3],t[4],t[5]);cR2.push(cR);
+    }
+  }
+  // La operación booleana deja uniones en T (un lado de una arista partido y el otro no): se cosen
+  // y se quitan los triángulos repetidos, solo en la parte cercana (la lejana no cambia).
+  const id4=new THREE.Matrix4(),escala=1e6/(diag||1);
+  const coser=(sopa,cc)=>{if(!cc.length)return {sopa,cc};let g=geometryFromSoup(Float32Array.from(sopa),Int16Array.from(cc),id4);
+    for(let k=0;k<3;k++){const g2=repararUnionesT(THREE,g);g.dispose();g=g2}
+    const g3=limpiarCosturas(g,escala);if(g3!==g)g.dispose();g=g3;
+    const p=g.attributes.position,ix=g.index,n=(ix?ix.count:p.count)/3,out=new Float32Array(n*9),c2=new Int16Array(n);
+    for(const gr of g.groups)for(let f=gr.start/3;f<Math.min(n,(gr.start+gr.count)/3);f++)c2[f]=gr.materialIndex??0;
+    for(let f=0;f<n;f++)for(let k=0;k<3;k++){const v=ix?ix.getX(3*f+k):3*f+k;out[9*f+3*k]=p.getX(v);out[9*f+3*k+1]=p.getY(v);out[9*f+3*k+2]=p.getZ(v)}
+    g.dispose();return {sopa:out,cc:c2}};
+  const cP3=coser(sopaP,cP2),cR3=coser(sopaR,cR2);
+  sopaP.length=0;cP2.length=0;sopaR.length=0;cR2.length=0;
+  for(let i=0;i<cP3.cc.length;i++){for(let k=0;k<9;k++)sopaP.push(cP3.sopa[9*i+k]);cP2.push(cP3.cc[i])}
+  for(let i=0;i<cR3.cc.length;i++){for(let k=0;k<9;k++)sopaR.push(cR3.sopa[9*i+k]);cR2.push(cR3.cc[i])}
+  TL('costuras');
+  // Las caras lejanas pasan al resto sin tocarlas.
+  for(let f=0;f<nf;f++)if(dueño[f]<0){for(let k=0;k<3;k++){const v=T[3*f+k];sopaR.push(P[3*v],P[3*v+1],P[3*v+2])}cR2.push(col[f])}
+  geoM.dispose();
+  const aMalla=(sopa,cc)=>{const s=soldarNucleo(Float32Array.from(sopa));return {malla:s.malla,color:Int16Array.from(s.origen,f=>cc[f])}};
+  if(!cP2.length)throw new Error('La cuña no encontró material en esa zona.');
+  const pieza=aMalla(sopaP,cP2),resto=aMalla(sopaR,cR2);
+  TL('booleana local grupos='+grupos.length+' cand='+nCand);
+  return {piezas:[{lado:'seleccion',malla:pieza.malla,color:pieza.color},...(resto.malla.tri.length?[{lado:'resto',malla:resto.malla,color:resto.color}]:[])],cuna:'booleana'};
+}
+const ctxIntel={cortarConCuna:cortarConCunaSep,THREE,scene,camera,renderer,orbit,TransformControls,status,get modoVista(){return modoVista()},ocupadoSinVista:()=>bedMode||explode,registrarVista:v=>{if(vistaHerr===v)return;if(vistaActiva)cerrarVista(false);vistaHerr=v;avisarVista(false)},soltarVista:v=>{if(vistaHerr!==v)return;if(vistaActiva)cerrarVista(false);vistaHerr=null;avisarVista(false)},cerrarVista,abrirVista,rehacerVista,get enVista(){return !!vistaActiva},soupInFrame,faceColorKeys,faceMaterials,
   get meshes(){return meshes},get selected(){return selected},seleccionar:m=>{selected=m;updateList()},busy:()=>bedMode||explode||xray,
   revisar:l=>revisarPiezas(l,'corte'),pintarPieza:(m,hex)=>pintarPiezaEntera(m,hex,{guardar:false,callado:true}),refrescarLista:()=>updateList(),
   onActivo:on=>{if(on){(transform.detach(),gizmoTarget=null);clearSurfaceOverlays()}setTimeout(sincronizarCorte,0)},
@@ -3582,6 +3833,218 @@ setupBisturiCurvo(Object.assign(Object.create(ctxIntel),{vistaPorCorte,cutFreeSh
 // Bisturí cuña: piezas que se incrustan (pelo, barba, ojos…), con la misma maquinaria de corte que el Bisturí curvo.
 setupBisturiCuna(Object.assign(Object.create(ctxIntel),{vistaPorCorte,cutFreeShape,marcaDeshacer:()=>undo.length,unirDeshacer:n=>{if(undo.length>n+1)undo.splice(n+1)}}));
 
+// ---------- Unidad de medida (Proyecto): mm o cm ----------
+// El modelo siempre trabaja en mm por dentro; la unidad solo cambia cómo se muestran y se escriben las medidas.
+function unidadMedida(){return document.getElementById('unidad')?.value==='cm'?'cm':'mm'}
+function lon(v,d=1){const cm=unidadMedida()==='cm';return (cm?v/10:v).toLocaleString('es',{minimumFractionDigits:cm?d+1:d,maximumFractionDigits:cm?d+1:d})+' '+(cm?'cm':'mm')}
+{const sel=document.getElementById('unidad');
+ try{const g=localStorage.getItem('bisturi-unidad');if(sel&&(g==='mm'||g==='cm'))sel.value=g}catch{}
+ const etiqueta=()=>{const e=document.getElementById('unidadAltura');if(e)e.textContent=unidadMedida();const h=document.getElementById('height');if(h)h.placeholder=unidadMedida()==='cm'?'Ej. 15':'Ej. 150'};
+ etiqueta();
+ sel?.addEventListener('change',()=>{
+   const h=document.getElementById('height'),v=Number(h?.value);
+   if(h&&h.value&&Number.isFinite(v))h.value=+(sel.value==='cm'?v/10:v*10).toFixed(3);
+   try{localStorage.setItem('bisturi-unidad',sel.value)}catch{}
+   etiqueta();status(`Unidad de medida: ${sel.value==='cm'?'centímetros (cm)':'milímetros (mm)'}.`);
+ });}
+// ---------- Medir (botón «Medir» de la barra de vistas) ----------
+// Un toque sobre el modelo dice, a la vez: el tamaño de la pieza (X × Y × Z en mm, como en Bambu, y si cabe en la cama),
+// el grosor de la pared en ese punto (naranja si es menor de 0,8 mm) y, si se toca cerca del borde de un agujero,
+// pasador o rueda, su diámetro (el círculo se marca). Funciona también en Separación inteligente antes del corte:
+// allí la pieza es el color tocado. No cambia el modelo.
+const PARED_MIN=.8;
+let medir=null;const medidasGrupo=new THREE.Group();medidasGrupo.renderOrder=30;scene.add(medidasGrupo);
+const aristasCache=new WeakMap();
+const mm=(v,d=1)=>v.toLocaleString('es',{minimumFractionDigits:d,maximumFractionDigits:d});
+function limpiarMedidas(){medidasGrupo.traverse(o=>{o.geometry?.dispose?.();o.material?.dispose?.()});medidasGrupo.clear();if(medir)medir.cotas=null;if(capaCotas)capaCotas.innerHTML=''}
+function entrarMedir(){
+  if(bedMode)return status('Sal de la vista de camas para medir.');
+  const si=window.bisturiInteligente;
+  if(si?.activo&&si.cortando)return status('Termina o cancela el corte antes de medir.');
+  if(unirModo)salirUnir();
+  if(si?.activo)si.apagarPincel?.();
+  else if(herramientaCorteActiva()||tool==='Pincel')setTool('Seleccionar');
+  medir={};avisarMedir();
+  status('Medir: toca una pieza. Verás su tamaño, el grosor de la pared en ese punto y, cerca del borde de un agujero o una rueda, su diámetro.');
+}
+function salirMedir(){if(!medir)return;medir=null;limpiarMedidas();avisarMedir()}
+function avisarMedir(){window.dispatchEvent(new CustomEvent('bisturi-medir',{detail:!!medir}))}
+window.bisturiMedir={get activo(){return !!medir},salir:salirMedir,entrar:entrarMedir};
+window.addEventListener('cajon-abierto',e=>{if(e.detail)salirMedir()});
+{let ini=null;
+ renderer.domElement.addEventListener('pointerdown',e=>{ini=medir&&e.isPrimary&&e.button===0?{id:e.pointerId,x:e.clientX,y:e.clientY,t:e.timeStamp}:null});
+ renderer.domElement.addEventListener('pointerup',e=>{const a=ini;ini=null;if(!medir||!a||a.id!==e.pointerId||e.timeStamp-a.t>350||Math.hypot(e.clientX-a.x,e.clientY-a.y)>8)return;medirToque(e)});}
+// Lo que hay bajo el dedo: en Separación, el color tocado; si no, la pieza visible más cercana.
+function tocadoMedir(e){
+  const sep=window.bisturiInteligente?.activo?window.bisturiInteligente.medirEn?.(e):null;
+  if(sep)return sep;
+  const r=renderer.domElement.getBoundingClientRect(),ndc=new THREE.Vector2((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);
+  const rc=new THREE.Raycaster();rc.setFromCamera(ndc,camera);
+  const visible=o=>{for(let x=o;x;x=x.parent)if(!x.visible)return false;return true};
+  const dentro=o=>{for(let x=o;x;x=x.parent)if(x===grid||x===medidasGrupo)return false;return true};
+  const hs=rc.intersectObjects(scene.children,true).filter(h=>h.object.isMesh&&h.face&&visible(h.object)&&dentro(h.object)&&!(h.object.material?.transparent&&h.object.material.opacity<.6));
+  const h=hs[0];if(!h)return null;
+  const caja=new THREE.Box3().setFromObject(h.object);
+  return {hit:h,objeto:h.object,caja,nombre:h.object.name||'Pieza'};
+}
+function rayoDoble(obj,origen,dir){
+  const rc=new THREE.Raycaster(origen,dir,0,Infinity);rc.firstHitOnly=true;
+  const mats=Array.isArray(obj.material)?obj.material:[obj.material],lados=mats.map(m=>m?.side);
+  mats.forEach(m=>m&&(m.side=THREE.DoubleSide));
+  const out=[];try{obj.updateMatrixWorld(true);THREE.Mesh.prototype.raycast.call(obj,rc,out)}finally{mats.forEach((m,i)=>m&&(m.side=lados[i]))}
+  out.sort((a,b)=>a.distance-b.distance);return out[0]||null;
+}
+// Grosor: desde el punto tocado hacia dentro, hasta la primera superficie del otro lado.
+function grosorEn(obj,hit,dirVista){
+  const n=hit.face.normal.clone().transformDirection(obj.matrixWorld).normalize();
+  if(n.dot(dirVista)>0)n.negate();// la cara que se ve mira hacia la cámara
+  const dentro=n.clone().negate(),o=hit.point.clone().addScaledVector(dentro,1e-3);
+  const h=rayoDoble(obj,o,dentro);if(!h)return null;
+  return {d:h.distance+1e-3,a:hit.point.clone(),b:h.point.clone()};
+}
+// Aristas vivas (ángulo entre caras > 30° o borde abierto), unidas por posición; se calculan una vez por malla.
+function aristasVivas(geo){
+  let c=aristasCache.get(geo);if(c)return c;
+  const P=geo.attributes.position.array,I=geo.index?.array,nt=(I?I.length:P.length/3)/3;
+  const id=new Int32Array(P.length/3),llave=new Map(),V=[];
+  for(let v=0;v<id.length;v++){const k=Math.round(P[3*v]*1e3)+','+Math.round(P[3*v+1]*1e3)+','+Math.round(P[3*v+2]*1e3);let j=llave.get(k);if(j===undefined){j=V.length/3;llave.set(k,j);V.push(P[3*v],P[3*v+1],P[3*v+2])}id[v]=j}
+  const nv=V.length/3,N=new Float32Array(nt*3),ar=new Map(),ea=[],eb=[];
+  const vx=(t,k)=>id[I?I[3*t+k]:3*t+k];
+  for(let t=0;t<nt;t++){
+    const a=vx(t,0),b=vx(t,1),d=vx(t,2);
+    const ux=V[3*b]-V[3*a],uy=V[3*b+1]-V[3*a+1],uz=V[3*b+2]-V[3*a+2],wx=V[3*d]-V[3*a],wy=V[3*d+1]-V[3*a+1],wz=V[3*d+2]-V[3*a+2];
+    let nx=uy*wz-uz*wy,ny=uz*wx-ux*wz,nz=ux*wy-uy*wx;const L=Math.hypot(nx,ny,nz)||1;N[3*t]=nx/L;N[3*t+1]=ny/L;N[3*t+2]=nz/L;
+    for(const [p,q] of [[a,b],[b,d],[d,a]]){if(p===q)continue;const k=p<q?p*nv+q:q*nv+p;const f=ar.get(k);
+      if(f===undefined)ar.set(k,t);else if(f>=0){ar.set(k,-1);if(N[3*f]*N[3*t]+N[3*f+1]*N[3*t+1]+N[3*f+2]*N[3*t+2]<.866){ea.push(p);eb.push(q)}}}
+  }
+  for(const [k,f] of ar)if(f>=0){ea.push(Math.floor(k/nv));eb.push(k%nv)}
+  const grado=new Int32Array(nv+1);for(let i=0;i<ea.length;i++){grado[ea[i]+1]++;grado[eb[i]+1]++}
+  for(let i=0;i<nv;i++)grado[i+1]+=grado[i];
+  const lista=new Int32Array(ea.length*2),pos=grado.slice(0,nv);
+  for(let i=0;i<ea.length;i++){lista[pos[ea[i]]++]=i;lista[pos[eb[i]]++]=i}
+  c={V:new Float32Array(V),ea:Int32Array.from(ea),eb:Int32Array.from(eb),ini:grado,lista};aristasCache.set(geo,c);return c;
+}
+// Diámetro: la arista viva más cercana al toque y su cadena (siguiendo la más alineada en cada vértice);
+// se ajusta un círculo y solo se acepta si la cadena es redonda y plana.
+function diametroEn(obj,hit,radioToque){
+  const A=aristasVivas(obj.geometry),V=A.V;if(!A.ea.length)return null;
+  const inv=obj.matrixWorld.clone().invert(),p=hit.point.clone().applyMatrix4(inv);
+  const esc=new THREE.Vector3();obj.matrixWorld.decompose(new THREE.Vector3(),new THREE.Quaternion(),esc);const s=(Math.abs(esc.x)+Math.abs(esc.y)+Math.abs(esc.z))/3||1;
+  const lim=radioToque/s;let mejor=-1,md=lim*lim;
+  for(let i=0;i<A.ea.length;i++){const a=3*A.ea[i],b=3*A.eb[i];const dx=V[b]-V[a],dy=V[b+1]-V[a+1],dz=V[b+2]-V[a+2],L2=dx*dx+dy*dy+dz*dz||1;
+    let t=((p.x-V[a])*dx+(p.y-V[a+1])*dy+(p.z-V[a+2])*dz)/L2;t=t<0?0:t>1?1:t;const ex=V[a]+dx*t-p.x,ey=V[a+1]+dy*t-p.y,ez=V[a+2]+dz*t-p.z,d=ex*ex+ey*ey+ez*ez;if(d<md){md=d;mejor=i}}
+  if(mejor<0)return null;
+  const otro=(e,v)=>A.ea[e]===v?A.eb[e]:A.ea[e];
+  const caminar=(desde,hacia,usada)=>{const out=[];let prev=desde,v=hacia,e=usada;const vis=new Set([desde]);
+    for(let paso=0;paso<4000;paso++){if(v===desde&&paso>0){out.cerrado=true;break}if(vis.has(v))break;vis.add(v);out.push(v);
+      const dx=V[3*v]-V[3*prev],dy=V[3*v+1]-V[3*prev+1],dz=V[3*v+2]-V[3*prev+2],L=Math.hypot(dx,dy,dz)||1;let sig=-1,sv=-1,mc=.5;
+      for(let k=A.ini[v];k<A.ini[v+1];k++){const f=A.lista[k];if(f===e)continue;const w=otro(f,v);const fx=V[3*w]-V[3*v],fy=V[3*w+1]-V[3*v+1],fz=V[3*w+2]-V[3*v+2],M=Math.hypot(fx,fy,fz)||1;const co=(dx*fx+dy*fy+dz*fz)/(L*M);if(co>mc){mc=co;sig=f;sv=w}}
+      if(sig<0)break;prev=v;e=sig;v=sv}
+    return out};
+  const a0=A.ea[mejor],b0=A.eb[mejor],ida=caminar(a0,b0,mejor);let cadena;
+  if(ida.cerrado)cadena=[a0,...ida];else{const vuelta=caminar(b0,a0,mejor);cadena=[...vuelta.reverse(),...ida]}
+  if(cadena.length<6)return null;
+  const pts=cadena.map(v=>new THREE.Vector3(V[3*v],V[3*v+1],V[3*v+2]));
+  const c0=pts.reduce((a,b)=>a.add(b),new THREE.Vector3()).multiplyScalar(1/pts.length);
+  const n=new THREE.Vector3();for(let i=0;i<pts.length;i++){const a=pts[i],b=pts[(i+1)%pts.length];n.x+=(a.y-b.y)*(a.z+b.z);n.y+=(a.z-b.z)*(a.x+b.x);n.z+=(a.x-b.x)*(a.y+b.y)}
+  if(n.lengthSq()<1e-12)return null;n.normalize();
+  const u=new THREE.Vector3().subVectors(pts[0],c0).projectOnPlane(n).normalize(),w=new THREE.Vector3().crossVectors(n,u);
+  let Sxx=0,Sxy=0,Syy=0,Sx=0,Sy=0,Sxz=0,Syz=0,Sz=0;const m=pts.length,XY=[];
+  for(const q of pts){const d=q.clone().sub(c0),x=d.dot(u),y=d.dot(w),z=x*x+y*y;XY.push([x,y,d.dot(n)]);Sxx+=x*x;Sxy+=x*y;Syy+=y*y;Sx+=x;Sy+=y;Sxz+=x*z;Syz+=y*z;Sz+=z}
+  // x²+y²+Dx+Ey+F=0 por mínimos cuadrados
+  const M=[[Sxx,Sxy,Sx],[Sxy,Syy,Sy],[Sx,Sy,m]],B=[-Sxz,-Syz,-Sz];
+  const det=a=>a[0][0]*(a[1][1]*a[2][2]-a[1][2]*a[2][1])-a[0][1]*(a[1][0]*a[2][2]-a[1][2]*a[2][0])+a[0][2]*(a[1][0]*a[2][1]-a[1][1]*a[2][0]);
+  const D0=det(M);if(Math.abs(D0)<1e-12)return null;
+  const sol=[0,1,2].map(j=>det(M.map((f,i)=>f.map((x,k)=>k===j?B[i]:x)))/D0);
+  const cx=-sol[0]/2,cy=-sol[1]/2,r2=cx*cx+cy*cy-sol[2];if(!(r2>0))return null;const r=Math.sqrt(r2);
+  let err=0,plano=0;const angs=[];for(const [x,y,z] of XY){err+=(Math.hypot(x-cx,y-cy)-r)**2;plano=Math.max(plano,Math.abs(z));angs.push(Math.atan2(y-cy,x-cx))}
+  err=Math.sqrt(err/m);if(err>.04*r||plano>.08*r)return null;
+  angs.sort((a,b)=>a-b);let hueco=angs[0]+2*Math.PI-angs[angs.length-1];for(let i=1;i<angs.length;i++)hueco=Math.max(hueco,angs[i]-angs[i-1]);
+  const cubre=2*Math.PI-hueco;if(cubre<Math.PI*.9)return null;
+  const centro=c0.clone().addScaledVector(u,cx).addScaledVector(w,cy);
+  const circ=[];for(let i=0;i<=72;i++){const t=i/72*2*Math.PI;circ.push(centro.clone().addScaledVector(u,Math.cos(t)*r).addScaledVector(w,Math.sin(t)*r).applyMatrix4(obj.matrixWorld))}
+  return {d:2*r*s,completo:cubre>Math.PI*1.8,circ,centro:centro.applyMatrix4(obj.matrixWorld)};
+}
+async function medirToque(e){
+  const t=tocadoMedir(e);limpiarMedidas();
+  if(!t){status('Medir: toca una pieza del modelo.');return}
+  const {hit,objeto,caja,nombre}=t;
+  const r=renderer.domElement.getBoundingClientRect(),dist=camera.position.distanceTo(hit.point);
+  const mundoPorPx=2*dist*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))/r.height;
+  const tris=(objeto.geometry.index?objeto.geometry.index.count:objeto.geometry.attributes.position.count)/3;
+  const lento=!aristasCache.has(objeto.geometry)&&tris>200000;
+  if(lento){espera(true,'Midiendo…');await pintarEspera()}
+  let pared=null,diam=null;
+  try{
+    pared=grosorEn(objeto,hit,new THREE.Vector3().subVectors(hit.point,camera.position).normalize());
+    diam=diametroEn(objeto,hit,Math.max(18*mundoPorPx,.3));
+  }catch(err){console.error(err)}finally{if(lento)espera(false)}
+  if(!medir)return;
+  // Cotas dibujadas sobre el modelo (como en un plano): tamaño por ejes, pared y diámetro.
+  const boq=Number(document.getElementById('nozzle')?.value)||.4,rec=2*boq;
+  const sz=caja.getSize(new THREE.Vector3()),X=sz.x,Y=sz.z,Z=sz.y,bd=getBed();
+  const cam=camera.position,cen=caja.getCenter(new THREE.Vector3()),mn=caja.min,mx=caja.max;
+  const sx=cam.x>cen.x?1:-1,sz2=cam.z>cen.z?1:-1,xc=sx>0?mx.x:mn.x,zc=sz2>0?mx.z:mn.z;
+  const off=Math.max(sz.length()*.07,mundoPorPx*22),V=(x,y,z)=>new THREE.Vector3(x,y,z);
+  const cotas=[];
+  const noCabe=(v,lim)=>v>lim?' · no cabe':'';const T=(v,d,extra='')=>()=>lon(v,d)+extra;
+  cotas.push({tipo:'lineal',a:V(mn.x,mn.y,zc),b:V(mx.x,mn.y,zc),dir:V(0,0,sz2),off,color:EJE_COL.x,texto:T(X,1,noCabe(X,bd.x))});
+  cotas.push({tipo:'lineal',a:V(xc,mn.y,mn.z),b:V(xc,mn.y,mx.z),dir:V(sx,0,0),off,color:EJE_COL.y,texto:T(Y,1,noCabe(Y,bd.y))});
+  cotas.push({tipo:'lineal',a:V(xc,mn.y,zc),b:V(xc,mx.y,zc),dir:V(sx,0,0),off,color:EJE_COL.z,texto:T(Z,1,noCabe(Z,bd.z))});
+  const aviso=v=>v<rec;
+  if(pared)cotas.push({tipo:'pared',a:pared.a,b:pared.b,color:aviso(pared.d)?COL_AVISO:COL_PARED,texto:T(pared.d,2,pared.d<boq?' < boquilla':'')});
+  if(diam)cotas.push({tipo:'circulo',circ:diam.circ,centro:diam.centro,color:aviso(diam.d)?COL_AVISO:COL_DIAM,texto:()=>`Ø${lon(diam.d,2)}  R${lon(diam.d/2,2)}`+(diam.d<boq?' < boquilla':'')});
+  cotas.push({tipo:'punto',a:hit.point.clone()});
+  medir.cotas=cotas;dibujarCotas();
+  const fuera=[X>bd.x&&'ancho',Y>bd.y&&'fondo',Z>bd.z&&'alto'].filter(Boolean);
+  const u=unidadMedida(),sinU=(v,d)=>lon(v,d).replace(/ (mm|cm)$/,'');
+  status(`${nombre}: ${sinU(X,1)} × ${sinU(Y,1)} × ${sinU(Z,1)} ${u}`+(pared?` · pared ${lon(pared.d,2)}`:'')+(diam?` · Ø ${lon(diam.d,2)}`:'')
+    +(fuera.length?` · no cabe en la cama ${bd.name||''} (${fuera.join(', ')})`:'')+((pared&&aviso(pared.d))||(diam&&aviso(diam.d))?` · en naranja: menos de lo recomendado (${lon(rec,2)} con boquilla de ${mm(boq,1)} mm)`:''));
+}
+const EJE_COL={x:'#ff4d5e',y:'#3ee07a',z:'#3d8bff'},COL_AVISO='#ff9f1a',COL_PARED='#f2f6ff',COL_DIAM='#41d2ff';
+// Capa SVG sobre la vista: las cotas se vuelven a proyectar en cada cuadro, con texto nítido y siempre derecho.
+let capaCotas=null,cotasVivas=false;
+function dibujarCotas(){
+  const cont=renderer.domElement.parentElement;
+  if(!capaCotas){capaCotas=document.createElementNS('http://www.w3.org/2000/svg','svg');capaCotas.setAttribute('class','capa-cotas');cont.appendChild(capaCotas)}
+  if(!cotasVivas){cotasVivas=true;requestAnimationFrame(cuadroCotas)}
+}
+function cuadroCotas(){
+  if(!medir?.cotas?.length){cotasVivas=false;if(capaCotas)capaCotas.innerHTML='';return}
+  const cv=renderer.domElement,W=cv.clientWidth,H=cv.clientHeight;
+  Object.assign(capaCotas.style,{left:cv.offsetLeft+'px',top:cv.offsetTop+'px',width:W+'px',height:H+'px'});capaCotas.setAttribute('viewBox',`0 0 ${W} ${H}`);
+  const P=v=>{const q=v.clone().project(camera);return q.z>1?null:[(q.x+1)/2*W,(1-q.y)/2*H]};
+  const f=n=>n.toFixed(1),txt=c=>typeof c.texto==='function'?c.texto():c.texto;let h='';
+  const flecha=(x,y,ux,uy,col)=>{const L=9,A=3.6;h+=`<path d="M${f(x)} ${f(y)}L${f(x-ux*L-uy*A)} ${f(y-uy*L+ux*A)}L${f(x-ux*L+uy*A)} ${f(y-uy*L-ux*A)}Z" fill="${col}"/>`};
+  const texto=(x,y,ang,t,col)=>{if(ang>90)ang-=180;if(ang<-90)ang+=180;h+=`<text x="${f(x)}" y="${f(y)}" transform="rotate(${f(ang)} ${f(x)} ${f(y)})" style="fill:${col};stroke:#071631">${t}</text>`};
+  const linea=(a,b,col,w=1.6)=>{h+=`<line x1="${f(a[0])}" y1="${f(a[1])}" x2="${f(b[0])}" y2="${f(b[1])}" stroke="${col}" stroke-width="${w}"/>`};
+  const cota=(pa,pb,col,t)=>{const dx=pb[0]-pa[0],dy=pb[1]-pa[1],L=Math.hypot(dx,dy)||1,ux=dx/L,uy=dy/L;linea(pa,pb,col);flecha(pb[0],pb[1],ux,uy,col);flecha(pa[0],pa[1],-ux,-uy,col);
+    let nx=-uy,ny=ux;if(ny>0){nx=-nx;ny=-ny}texto((pa[0]+pb[0])/2+nx*8,(pa[1]+pb[1])/2+ny*8,Math.atan2(dy,dx)*180/Math.PI,t,col)};
+  for(const c of medir.cotas){
+    if(c.tipo==='lineal'){
+      const a2=c.a.clone().addScaledVector(c.dir,c.off),b2=c.b.clone().addScaledVector(c.dir,c.off),e1=c.a.clone().addScaledVector(c.dir,c.off*1.15),e2=c.b.clone().addScaledVector(c.dir,c.off*1.15);
+      const pa=P(c.a),pb=P(c.b),qa=P(a2),qb=P(b2),ra=P(e1),rb=P(e2);if(!pa||!pb||!qa||!qb)continue;
+      h+=`<g opacity=".9">`;linea(pa,ra||qa,c.color,1);linea(pb,rb||qb,c.color,1);h+='</g>';cota(qa,qb,c.color,txt(c));
+    }else if(c.tipo==='pared'){
+      // La cota de la pared no gira con el modelo: queda fija en la pantalla, anclada al punto tocado.
+      const p=P(c.a);if(!p)continue;
+      const L=30,y=p[1]-30,a=[p[0]-L,y],b=[p[0]+L,y];
+      linea(p,[p[0],y+6],c.color,1);
+      linea([a[0],y-7],[a[0],y+7],c.color,1.2);linea([b[0],y-7],[b[0],y+7],c.color,1.2);
+      linea(a,b,c.color);flecha(b[0],b[1],1,0,c.color);flecha(a[0],a[1],-1,0,c.color);
+      h+=`<text x="${f(p[0])}" y="${f(y-8)}" text-anchor="middle" style="fill:${c.color};stroke:#071631">${txt(c)}</text>`;
+    }else if(c.tipo==='circulo'){
+      const pts=c.circ.map(P);if(pts.some(p=>!p))continue;
+      h+=`<polyline points="${pts.map(p=>f(p[0])+','+f(p[1])).join(' ')}" fill="none" stroke="${c.color}" stroke-width="1.8"/>`;
+      // diámetro: la cuerda más larga en pantalla que pasa por el centro
+      let mi=0,ml=0;const n=pts.length-1,hf=n/2;for(let i=0;i<hf;i++){const a=pts[i],b=pts[(i+hf)%n],l=Math.hypot(b[0]-a[0],b[1]-a[1]);if(l>ml){ml=l;mi=i}}
+      const a=pts[mi],b=pts[(mi+hf)%n],dx=b[0]-a[0],dy=b[1]-a[1],L=Math.hypot(dx,dy)||1,ux=dx/L,uy=dy/L;
+      const ext=[b[0]+ux*34,b[1]+uy*34];linea(a,ext,c.color);flecha(b[0],b[1],ux,uy,c.color);flecha(a[0],a[1],-ux,-uy,c.color);
+      const izq=ux<0;h+=`<text x="${f(ext[0]+(izq?-4:4))}" y="${f(ext[1]+4)}" text-anchor="${izq?'end':'start'}" style="fill:${c.color};stroke:#071631">${txt(c)}</text>`;
+    }else if(c.tipo==='punto'){const p=P(c.a);if(p)h+=`<circle cx="${f(p[0])}" cy="${f(p[1])}" r="3.5" fill="#fff" stroke="#071631" stroke-width="1.5"/>`}
+  }
+  capaCotas.innerHTML=h;requestAnimationFrame(cuadroCotas);
+}
 window.bisturi={
  surfaceFaces:m=>surfaceSet(m),setModoVista,get modoVista(){return modoVista()},fijarDemo,get demo(){return demoActiva},get herramientaVista(){return !!vistaHerr},setExplode:a=>{if(vistaActiva){cantidadVista=a;vistaActiva.fijar(a)}else if(explode)setExplodeAmount(a)},get explode(){return explode||!!vistaActiva},alternarVista,get vistaPrevia(){return !!vistaActiva},get xray(){return xray},
  get meshes(){return meshes},get selected(){return selected},get tool(){return tool},sincronizarCorte:()=>setTimeout(sincronizarCorte,0),get modelLoaded(){return modelLoaded},
@@ -3589,6 +4052,8 @@ window.bisturi={
  setTransformMode(mode){transform.setMode(mode);if(tool!=='Mover')setTool('Mover');else if(selected&&!explode&&!bedMode)attachGizmo(selected);},
  get transformMode(){return transform.mode},
  mergeVisiblePieces(){try{mergeVisiblePieces()}catch(e){status(e.message)}},
+ get camara(){return camera},
+ medir(){if(medir){salirMedir();status('Medir apagado.')}else entrarMedir()},
  modoUnir(){if(unirModo){salirUnir();status('Unión cancelada.')}else entrarUnir()},
  eliminarPieza(){try{eliminarPieza()}catch(e){console.error(e);status('No se pudo eliminar la pieza: '+e.message)}},
  quitarEncastre(){try{quitarEncastre()}catch(e){console.error(e);status('No se pudo quitar el encastre: '+e.message)}},

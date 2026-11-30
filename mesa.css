@@ -454,3 +454,7 @@ body.demo-oculta #separador{display:none!important}
 .guardar-barra{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:10000;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 12px;width:min(560px,calc(100% - 24px));padding:10px 12px;border-radius:14px;background:#071631f0;border:1px solid #39c0ff;box-shadow:0 12px 32px #0009;color:#dcecff;font-weight:700;font-size:14px}
 .guardar-barra span{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
 .guardar-barra button{padding:6px 14px;margin:0}
+
+.capa-cotas{position:absolute;left:0;top:0;pointer-events:none;z-index:35;overflow:visible}
+.capa-cotas text{font:700 14px system-ui,-apple-system,"Segoe UI",sans-serif;paint-order:stroke;stroke:#071631;stroke-width:3.5px;stroke-linejoin:round;dominant-baseline:auto}
+.capa-cotas line,.capa-cotas polyline{stroke-linecap:round}

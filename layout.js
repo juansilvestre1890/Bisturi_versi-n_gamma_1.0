@@ -167,7 +167,7 @@ function actualizarDatos() {
   $('nPiezas').textContent = n;
   const t = a.modelSize?.();
   const alto = t ? `${(t.y / 10).toFixed(1)} cm` : '—';
-  $('regla').hidden = !t; $('reglaValor').textContent = alto;
+  $('regla').hidden = true; $('reglaValor').textContent = alto; // la regla fija de altura ya no se muestra (para medir: botón «Medir»)
   $('vMover').classList.toggle('activo', a.tool === 'Mover' && a.transformMode === 'translate');
   $('vRotar').classList.toggle('activo', a.tool === 'Mover' && a.transformMode === 'rotate');
   $('vEscalar').classList.toggle('activo', a.tool === 'Mover' && a.transformMode === 'scale');
@@ -526,6 +526,10 @@ function montar() {
     // El botón solo aparece cuando hay algo que separar (Separación inteligente o vista previa de un corte).
     const sincronizar = () => { if (b) b.hidden = sep.hidden; pintar(); };
     new MutationObserver(sincronizar).observe(sep, { attributes: true, attributeFilter: ['hidden'] }); sincronizar(); }
+  // Botón «Medir»: se enciende y apaga; se marca mientras la herramienta está activa.
+  { const b = $('botonMedir');
+    if (b) b.onclick = () => api()?.medir();
+    window.addEventListener('bisturi-medir', e => { b?.classList.toggle('activa', !!e.detail); b?.setAttribute('aria-pressed', String(!!e.detail)); }); }
   document.querySelectorAll('[data-vista]').forEach(b => b.onclick = () => {
     api()?.setView(b.dataset.vista);
     document.querySelectorAll('[data-vista]').forEach(x => x.classList.toggle('activa', x === b));

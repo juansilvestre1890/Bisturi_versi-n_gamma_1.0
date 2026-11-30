@@ -9,7 +9,52 @@ import { soldar, topologia, componentes, orientar, extraer, centroides } from '.
 import { pincel } from './nucleo-seleccion.js?v=2.10';
 import { cortarPorSeleccion } from './nucleo-corte.js?v=2.10';
 
-const PALETA = [0xff6b6b, 0x4ecdc4, 0xffd166, 0x9b5de5, 0x06d6a0, 0xf78c6b, 0x118ab2, 0xef476f, 0xa7c957, 0xffa3e1, 0x8d99ae, 0xe9c46a, 0x00bbf9, 0xc77dff, 0x90be6d, 0xff9f1c];
+// 32 colores bien distintos entre sí (claros, oscuros y medios de cada tono).
+const PALETA = [0xff6b6b, 0x4ecdc4, 0xffd166, 0x9b5de5, 0x06d6a0, 0xf78c6b, 0x118ab2, 0xef476f, 0xa7c957, 0xffa3e1, 0x8d99ae, 0xe9c46a, 0x00bbf9, 0xc77dff, 0x90be6d, 0xff9f1c,
+  0x2b9348, 0xb5179e, 0xd4a373, 0x00f5d4, 0x8e7dff, 0xfee440, 0xe63946, 0x80ed99, 0x5e60ce, 0xffcad4, 0x52b788, 0xf15bb5, 0x4361ee, 0xbc6c25, 0x9ef01a, 0xb5838d];
+// Distancia entre dos colores como la ve el ojo (ΔE en espacio Lab).
+const labCache = new Map();
+function labHex(c) {
+  let r = labCache.get(c); if (r) return r;
+  const lin = v => { v /= 255; return v > .04045 ? ((v + .055) / 1.055) ** 2.4 : v / 12.92; };
+  const R = lin(c >> 16 & 255), G = lin(c >> 8 & 255), B = lin(c & 255);
+  const x = (R * .4124 + G * .3576 + B * .1805) / .95047, y = R * .2126 + G * .7152 + B * .0722, z = (R * .0193 + G * .1192 + B * .9505) / 1.08883;
+  const f = t => t > .008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+  r = [116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))]; labCache.set(c, r); return r;
+}
+function distColor(a, b) { const p = labHex(a), q = labHex(b); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); }
+// Colores por objeto: cada uno recibe el color más distinto de los objetos que lo tocan o están cerca
+// (por ejemplo los dos ojos); si hay más objetos que colores, los repetidos quedan lejos uno del otro.
+function asignarColores(et, total, topo, cent = null) {
+  const vec = Array.from({ length: total }, () => new Set());
+  for (let f = 0; f < et.length; f++) for (let k = 0; k < 3; k++) { const g = topo.gemela[3 * f + k]; if (g < 0) continue; const a = et[f], b = et[(g / 3) | 0]; if (a !== b && a >= 0 && b >= 0 && a < total && b < total) { vec[a].add(b); vec[b].add(a); } }
+  if (cent) {
+    // cajas de cada objeto: los que están a poca distancia también cuentan como vecinos
+    const mn = Array.from({ length: total }, () => [Infinity, Infinity, Infinity]), mx = Array.from({ length: total }, () => [-Infinity, -Infinity, -Infinity]);
+    let gmn = [Infinity, Infinity, Infinity], gmx = [-Infinity, -Infinity, -Infinity];
+    for (let f = 0; f < et.length; f++) { const L = et[f]; if (L < 0 || L >= total) continue; for (let k = 0; k < 3; k++) { const v = cent[3 * f + k]; if (v < mn[L][k]) mn[L][k] = v; if (v > mx[L][k]) mx[L][k] = v; if (v < gmn[k]) gmn[k] = v; if (v > gmx[k]) gmx[k] = v; } }
+    const cerca = Math.hypot(gmx[0] - gmn[0], gmx[1] - gmn[1], gmx[2] - gmn[2]) * .12;
+    for (let a = 0; a < total; a++) for (let b = a + 1; b < total; b++) {
+      if (!isFinite(mn[a][0]) || !isFinite(mn[b][0])) continue;
+      let d2 = 0; for (let k = 0; k < 3; k++) { const d = Math.max(0, mn[a][k] - mx[b][k], mn[b][k] - mx[a][k]); d2 += d * d; }
+      if (Math.sqrt(d2) < cerca) { vec[a].add(b); vec[b].add(a); }
+    }
+  }
+  const pal = new Array(total).fill(-1), usados = new Uint16Array(PALETA.length);
+  const orden = [...Array(total).keys()].sort((a, b) => vec[b].size - vec[a].size);
+  for (const L of orden) {
+    let mejor = 0, nota = -Infinity;
+    for (let c = 0; c < PALETA.length; c++) {
+      let d = 1e9; for (const v of vec[L]) if (pal[v] >= 0) d = Math.min(d, distColor(PALETA[c], PALETA[pal[v]]));
+      const n = -usados[c] * 1e6 + Math.min(d, 60) - c * 1e-3;
+      if (n > nota) { nota = n; mejor = c; }
+    }
+    pal[L] = mejor; usados[mejor]++;
+  }
+  return pal;
+}
+// Color libre (o el menos usado) para un objeto nuevo.
+function colorLibre(pal) { const u = new Uint16Array(PALETA.length); for (const c of pal) if (c != null && c >= 0) u[c % PALETA.length]++; let m = 0; for (let c = 1; c < PALETA.length; c++) if (u[c] < u[m]) m = c; return m; }
 // Cada objeto conserva su color aunque se cambie su número (al reordenar la barra): paletaActual[i] es
 // la posición en la paleta del objeto i.
 let paletaActual = null;
@@ -35,6 +80,8 @@ export function proponer(m, topo, claves, { maxPiezas = 16, minima = .004, fijo 
     const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
     area[f] = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
   }
+  // Partes pequeñas (no las manchitas de ruido): no se pegan a la vecina, van juntas al último objeto.
+  let pequenas = null;
   const fusionar = () => {
     const A = new Float64Array(n); let total = 0; for (let f = 0; f < nf; f++) { A[et[f]] += area[f]; total += area[f]; }
     // Vecinos por aristas compartidas.
@@ -44,31 +91,38 @@ export function proponer(m, topo, claves, { maxPiezas = 16, minima = .004, fijo 
     // y, si sobran piezas, se unen las últimas
     const prot = new Uint8Array(n); if (fijo) for (let f = 0; f < nf; f++) if (fijo[f]) prot[et[f]] = 1;
     const vivos = [...Array(n).keys()].filter(i => A[i] > 0).sort((a, b) => (prot[a] ? 8 : 1) * A[a] - (prot[b] ? 8 : 1) * A[b]); // un detalle «vale» como una zona 8 veces mayor
-    const destino = new Int32Array(n).map((_, i) => i);
-    let quedan = vivos.length;
+    const destino = new Int32Array(n).map((_, i) => i), peq = new Uint8Array(n);
+    let quedan = vivos.length, nPeq = 0;
     for (const i of vivos) {
       const pequena = A[i] < total * minima && !prot[i];
-      if (!pequena && quedan <= maxPiezas) break;
-      let mejor = -1, cuenta = 0; for (const [j, c] of vec[i]) if (c > cuenta && destino[j] === j) { mejor = j; cuenta = c; }
-      if (mejor < 0) continue; // parte suelta sin vecinos: se queda como pieza
+      if (pequena && A[i] >= total * minima * .1) { peq[i] = 1; nPeq++; quedan--; continue; }
+      // con partes pequeñas, el último lugar es para ellas
+      if (!pequena && quedan <= maxPiezas - (nPeq ? 1 : 0)) break;
+      let mejor = -1, cuenta = 0; for (const [j, c] of vec[i]) if (c > cuenta && destino[j] === j && !peq[j]) { mejor = j; cuenta = c; }
+      if (mejor < 0) { if (pequena) { peq[i] = 1; nPeq++; quedan--; } continue; } // parte suelta sin vecinos
       destino[i] = mejor; quedan--;
       for (const [j, c] of vec[i]) if (j !== mejor) { vec[mejor].set(j, (vec[mejor].get(j) || 0) + c); vec[j].set(mejor, (vec[j].get(mejor) || 0) + c); }
       A[mejor] += A[i];
     }
     const raiz = i => { while (destino[i] !== i) i = destino[i]; return i; };
     for (let f = 0; f < nf; f++) et[f] = raiz(et[f]);
+    if (nPeq) { pequenas = n; for (let f = 0; f < nf; f++) if (peq[et[f]]) et[f] = n; } // etiqueta provisional del grupo
   };
   fusionar();
-  // Partes sueltas que siguen siendo demasiadas: se juntan las más pequeñas con la más grande.
+  // Numeración por tamaño; lo que sobre del límite se junta con la última, y las pequeñas van al final.
   const renumerar = () => {
-    const A = new Map(); for (let f = 0; f < nf; f++) A.set(et[f], (A.get(et[f]) || 0) + area[f]);
+    const A = new Map(); for (let f = 0; f < nf; f++) if (et[f] !== pequenas) A.set(et[f], (A.get(et[f]) || 0) + area[f]);
+    const lim = maxPiezas - (pequenas != null ? 1 : 0);
     const orden = [...A.entries()].sort((a, b) => b[1] - a[1]).map(e => e[0]), nuevo = new Map();
-    orden.forEach((e, i) => nuevo.set(e, Math.min(i, maxPiezas - 1)));
+    orden.forEach((e, i) => nuevo.set(e, Math.min(i, lim - 1)));
+    const nGrandes = Math.min(orden.length, lim);
+    if (pequenas != null) nuevo.set(pequenas, nGrandes);
     for (let f = 0; f < nf; f++) et[f] = nuevo.get(et[f]);
-    return Math.min(orden.length, maxPiezas);
+    if (pequenas != null) pequenas = nGrandes;
+    return nGrandes + (pequenas != null ? 1 : 0);
   };
   const total = renumerar();
-  return { etiquetas: et, total, area };
+  return { etiquetas: et, total, area, pequenas };
 }
 
 // Separación exacta: devuelve [{etiqueta, mallas:[{pos,tri,color}]}].
@@ -141,7 +195,7 @@ export function profundidadAuto(m, mask) {
   return d;
 }
 
-export async function separar(m, etiquetas, mat, { progreso = () => {}, profundidades = null, comprobar = null } = {}) {
+export async function separar(m, etiquetas, mat, { progreso = () => {}, profundidades = null, comprobar = null, cuna = null } = {}) {
   const nf = m.tri.length / 3, col = new Int16Array(nf);
   for (let f = 0; f < nf; f++) col[f] = etiquetas[f] * 64 + (mat[f] & 63);
   const usadas = [...new Set(etiquetas)];
@@ -163,7 +217,15 @@ export async function separar(m, etiquetas, mat, { progreso = () => {}, profundi
       progreso(`Separando la pieza ${paso} de ${usadas.length}…`);
       await new Promise(r => setTimeout(r, 0));
       const D = profundidades?.get(L);
-      const r = D > 0 ? cortarConProfundidad(p.malla, mask, D, p.col, { comprobar, nombre: `«Objeto ${L + 1}»` }) : cortarPorSeleccion(p.malla, mask, { color: p.col });
+      let r;
+      try { r = D > 0 ? cortarConProfundidad(p.malla, mask, D, p.col, { comprobar, nombre: `«Objeto ${L + 1}»` }) : cortarPorSeleccion(p.malla, mask, { color: p.col }); }
+      catch (err) {
+        // La tapa cosida no es segura: se corta con la estrategia del Bisturí cuña (sólido cerrado y resta).
+        if (!cuna) throw err;
+        progreso(`Separando la pieza ${paso} de ${usadas.length} con cuña…`);
+        await new Promise(res => setTimeout(res, 0));
+        r = await cuna(p.malla, mask, p.col, D, m2 => D > 0 ? cortarConProfundidad(p.malla, m2, D, p.col, { comprobar, nombre: `«Objeto ${L + 1}»` }) : cortarPorSeleccion(p.malla, m2, { color: p.col }));
+      }
       for (const q of r.piezas) (q.lado === 'seleccion' ? meter(L, { malla: q.malla, col: q.color }) : sig.push({ malla: q.malla, col: q.color }));
     }
     cola = sig;
@@ -245,6 +307,7 @@ export function setupSeparacionInteligente(ctx) {
     // Para el rayo hacia dentro hacen falta las dos caras de los triángulos.
     let t = null; if (t0) { t0.updateWorldMatrix(true, false); t = new THREE.Mesh(t0.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })); t.matrixWorld.copy(t0.matrixWorld); t.matrixAutoUpdate = false; }
     return {
+      cuna: ctx.cortarConCuna,
       profundidades: estado?.prof,
       // ¿Cabe la profundidad? Un rayo hacia dentro no debe salir por el otro lado de la figura.
       comprobar: t ? (p, n, D) => { o.set(p[0] - n[0] * eps, p[1] - n[1] * eps, p[2] - n[2] * eps); d.set(-n[0], -n[1], -n[2]); ray.set(o, d); ray.near = 0; ray.far = D * 1.02; return !ray.intersectObject(t, false).length; } : null
@@ -369,6 +432,7 @@ export function setupSeparacionInteligente(ctx) {
     estado.ocultas = new Set([...estado.ocultas].map(k => nuevo[k] ?? k));
     if (estado.marcadas) estado.marcadas = estado.marcadas.map(k => nuevo[k] ?? k);
     if (estado.activa !== null && estado.activa >= 0) estado.activa = nuevo[estado.activa];
+    if (estado.pequenas != null) estado.pequenas = nuevo[estado.pequenas];
     for (const u of estado.uniones || []) { u.destino = nuevo[u.destino]; u.marcadas = u.marcadas.map(k => nuevo[k]); for (let i = 1; i < u.cambios.length; i += 2) u.cambios[i] = nuevo[u.cambios[i]]; u.prof = u.prof.map(([k, v]) => [nuevo[k], v]); }
     estado.paleta = pal; paletaActual = pal;
     estado.version = (estado.version || 0) + 1; estado.cambios = true;
@@ -445,6 +509,7 @@ export function setupSeparacionInteligente(ctx) {
     for (let f = 0; f < et.length; f++) if (otros.has(et[f])) { cambios.push(f, et[f]); et[f] = destino; }
     const prof = [...otros].filter(L => estado.prof.has(L)).map(L => [L, estado.prof.get(L)]);
     for (const L of otros) estado.prof.delete(L);
+    if (otros.has(estado.pequenas)) estado.pequenas = destino;
     (estado.uniones ||= []).push({ cambios, destino, prof, marcadas: lista });
     if (ctx.enVista) ctx.cerrarVista(false);
     marcar([destino]); estado.herr = null; estado.version = (estado.version || 0) + 1; estado.cambios = true;
@@ -467,6 +532,7 @@ export function setupSeparacionInteligente(ctx) {
   function herramienta(h) {
     if (!estado) return;
     estado.herr = estado.herr === h ? null : h;
+    if (estado.herr) window.bisturiMedir?.salir?.(); // el pincel y «Medir» no van juntos
     if (estado.herr) ctx.cerrarVista(false); else ctx.abrirVista();
     pintarChips();
     if (!estado.herr) return;
@@ -483,7 +549,20 @@ export function setupSeparacionInteligente(ctx) {
   };
   q('.si-unir').onclick = () => botonUnir();
   q('.si-unir-cancelar').onclick = () => cancelarUnion();
-  q('.si-nueva').onclick = () => { if (!estado) return; estado.uniendo = false; marcar([estado.total++]); estado.herr = null; pintarChips(); status(`Objeto ${estado.activa + 1}: pulsa «Agregar» y pinta sobre el modelo las zonas que van en esta pieza.`); };
+  q('.si-nueva').onclick = () => { if (!estado) return; estado.uniendo = false;
+    if (!paletaActual) paletaActual = estado.paleta = [...Array(estado.total).keys()];
+    let nuevo = estado.total++;
+    paletaActual[nuevo] = colorLibre(paletaActual);
+    // El grupo de piezas pequeñas siempre queda de último: el objeto nuevo toma su lugar y él pasa al final.
+    const pq = estado.pequenas;
+    if (pq != null && pq < nuevo && estado.etiquetas) {
+      const et = estado.etiquetas; for (let f = 0; f < et.length; f++) if (et[f] === pq) et[f] = nuevo;
+      [paletaActual[pq], paletaActual[nuevo]] = [paletaActual[nuevo], paletaActual[pq]];
+      if (estado.ocultas.has(pq)) { estado.ocultas.delete(pq); estado.ocultas.add(nuevo); }
+      if (estado.prof?.has(pq)) { estado.prof.set(nuevo, estado.prof.get(pq)); estado.prof.delete(pq); }
+      estado.pequenas = nuevo; nuevo = pq; colorear(null); estado.version = (estado.version || 0) + 1;
+    }
+    marcar([nuevo]); estado.herr = null; pintarChips(); status(`Objeto ${estado.activa + 1}: pulsa «Agregar» y pinta sobre el modelo las zonas que van en esta pieza.`); };
   q('.si-cancelar').onclick = () => { salir(); status('Separación inteligente cancelada; el modelo no cambió.'); };
   // «Separar»: dos formas, el objeto elegido o todo.
   const menuSep = q('.si-menu-separar');
@@ -791,8 +870,50 @@ export function setupSeparacionInteligente(ctx) {
       pintarChips(); return;
     }
     const antes = estado.etiquetas.slice();
+    // «Pincel: Trozo»: un toque sin arrastrar marca el relieve completo (una ceja, un botón) hasta su pliegue.
+    if (!modoPieza && estado.herr === 'agregar' && estado.activa !== null) {
+      const g = golpe(e), zona = g ? relieveEn(g.f) : null;
+      if (zona) {
+        const L = estado.activa, et = estado.etiquetas, cambiadas = [];
+        for (const f of zona) if (et[f] !== L && !estado.ocultas.has(et[f])) { et[f] = L; cambiadas.push(f); }
+        if (cambiadas.length) { colorear(cambiadas); estado.cambios = true; estado.version = (estado.version || 0) + 1; status(`Relieve completo añadido a «Objeto ${L + 1}». Dos toques seguidos lo quitan.`); }
+        pintarChips(); ultimoToque = { t: ahora, x: e.clientX, y: e.clientY, antes }; return;
+      }
+    }
     pintar(e); pintarChips();
     ultimoToque = { t: ahora, x: e.clientX, y: e.clientY, antes };
+  }
+  // Relieve: caras unidas alrededor de la cara tocada, hasta un pliegue marcado (más de 28°) o un valle
+  // (la superficie se dobla hacia arriba, como en la base de una ceja). Solo vale si queda cerrado y es
+  // pequeño (menos del 6 % de la superficie); si no, el toque pinta normal.
+  function relieveEn(f0) {
+    const { m, topo } = estado, P = m.pos, T = m.tri, nf = T.length / 3;
+    if (!estado.normalCara) {
+      const N = new Float32Array(nf * 3), A = new Float32Array(nf); let tot = 0;
+      for (let f = 0; f < nf; f++) {
+        const a = 3 * T[3 * f], b = 3 * T[3 * f + 1], c = 3 * T[3 * f + 2];
+        const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz) || 1;
+        N[3 * f] = nx / l; N[3 * f + 1] = ny / l; N[3 * f + 2] = nz / l; A[f] = l / 2; tot += l / 2;
+      }
+      estado.normalCara = N; estado.areaCara = A; estado.areaTotal = tot;
+    }
+    const N = estado.normalCara, A = estado.areaCara, lim = estado.areaTotal * .06, cosLim = Math.cos(28 * Math.PI / 180), cosValle = Math.cos(4 * Math.PI / 180);
+    const visto = new Uint8Array(nf), zona = [f0]; visto[f0] = 1; let area = A[f0];
+    for (let i = 0; i < zona.length; i++) {
+      const f = zona[i];
+      for (let k = 0; k < 3; k++) {
+        const g = topo.gemela[3 * f + k]; if (g < 0) continue; const F = (g / 3) | 0;
+        if (visto[F]) continue;
+        const co = N[3 * f] * N[3 * F] + N[3 * f + 1] * N[3 * F + 1] + N[3 * f + 2] * N[3 * F + 2];
+        if (co < cosLim) continue; // pliegue marcado: borde del relieve
+        // valle (la superficie se dobla hacia arriba, como la base de una ceja): también es borde
+        if (co < cosValle) { const C = estado.cent; if ((C[3 * F] - C[3 * f]) * N[3 * f] + (C[3 * F + 1] - C[3 * f + 1]) * N[3 * f + 1] + (C[3 * F + 2] - C[3 * f + 2]) * N[3 * f + 2] > 0) continue; }
+        visto[F] = 1; zona.push(F); area += A[F];
+        if (area > lim) return null;
+      }
+    }
+    return zona.length >= 20 ? zona : null;
   }
   function deseleccionar(f0, L) {
     const et = estado.etiquetas, gem = estado.topo.gemela, zona = [f0], visto = new Uint8Array(et.length); visto[f0] = 1;
@@ -874,7 +995,7 @@ export function setupSeparacionInteligente(ctx) {
   }, { capture: true });
   caja.addEventListener('pointerup', e => {
     const ini = toqueIni; toqueIni = null;
-    if (!estado || !ini || ini.id !== e.pointerId || pintando()) return;
+    if (!estado || !ini || ini.id !== e.pointerId || pintando() || window.bisturiMedir?.activo) return;
     if (e.timeStamp - ini.t > 300 || Math.hypot(e.clientX - ini.x, e.clientY - ini.y) > 8) { toqueAnt = null; return; }
     if (estado.uniendo) {
       // Modo «Unir»: un toque marca la pieza; dos toques seguidos la desmarcan.
@@ -970,6 +1091,7 @@ export function setupSeparacionInteligente(ctx) {
   }, { capture: true });
   caja.addEventListener('pointerup', e => {
     const ini = toqueOtra; toqueOtra = null;
+    if (window.bisturiMedir?.activo) return;
     if (!ini || ini.id !== e.pointerId || e.timeStamp - ini.t > 350 || Math.hypot(e.clientX - ini.x, e.clientY - ini.y) > 8) return;
     if (!eligiendo && (!estado || ctx.enVista)) return;
     const m = piezaTocada(e); if (!m) return;
@@ -1038,7 +1160,8 @@ export function setupSeparacionInteligente(ctx) {
     if (conTextura) suavizarClaves(p.etiquetas, topo, 20);
     const b = new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(m.pos, 3));
     estado = { version: 0, cachePartes: null, prof: new Map(), marcadas: null, ocultas: new Set(), target, m, topo, cent: centroides(m), inv, mat, etiquetas: p.etiquetas, total: Math.max(p.total, 1), activa: p.total > 1 ? null : 0, diag: b.getSize(new THREE.Vector3()).length(), geo: target.geometry };
-    estado.conocidas = new Set(ctx.meshes); guardados.clear(); paletaActual = null;
+    estado.conocidas = new Set(ctx.meshes); guardados.clear();
+    estado.pequenas = p.pequenas ?? null; estado.paleta = paletaActual = asignarColores(estado.etiquetas, estado.total, topo, estado.cent);
     target.visible = false; ctx.onActivo?.(true); atenuar(target);
     barra.querySelectorAll('button').forEach(x => x.disabled = false);
     crearVista(); aplicarModo(); pintarChips(); ctx.registrarVista(vistaSep);
@@ -1120,7 +1243,22 @@ export function setupSeparacionInteligente(ctx) {
     requestAnimationFrame(() => setTimeout(() => { try { iniciar(); } finally { window.bisturiEspera?.(false); } }, 30));
   });
   window.addEventListener('cajon-abierto', e => { if (e.detail && !(estado?.cortando && /^bisturi/.test(e.detail))) salir(); });
-  const api = { iniciar, salir, get activo() { return !!estado; }, get cortando() { return !!estado?.cortando; }, get estado() { return estado; }, separarAhora: ejecutar, separarEste, deshacerUnion, entrarCorte, salirCorte };
+  // «Medir» antes del corte: la pieza tocada es el color (Objeto n) bajo el dedo; su caja se calcula con sus caras.
+  function medirEn(e) {
+    if (!estado || (ctx.enVista && partesVista)) return null;
+    const r = lienzo.getBoundingClientRect(); ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    const oc = estado.ocultas, hs = ray.intersectObject(estado.target, false);
+    const h = hs.find(x => x.faceIndex != null && estado.inv[x.faceIndex] >= 0 && !(oc.size && oc.has(estado.etiquetas?.[estado.inv[x.faceIndex]])));
+    if (!h) return null;
+    const L = estado.etiquetas ? estado.etiquetas[estado.inv[h.faceIndex]] : 0, E = estado.etiquetas, P = estado.m.pos, T = estado.m.tri;
+    const caja = new THREE.Box3(), v = new THREE.Vector3(); estado.target.updateMatrixWorld(true);
+    for (let f = 0, nf = T.length / 3; f < nf; f++) if (!E || E[f] === L) for (let k = 0; k < 3; k++) { const i = 3 * T[3 * f + k]; caja.expandByPoint(v.set(P[i], P[i + 1], P[i + 2])); }
+    caja.applyMatrix4(estado.target.matrixWorld);
+    return { hit: h, objeto: estado.target, caja, nombre: `Objeto ${L + 1}` };
+  }
+  function apagarPincel() { if (estado?.herr) herramienta(estado.herr); }
+  const api = { medirEn, apagarPincel, iniciar, salir, get activo() { return !!estado; }, get cortando() { return !!estado?.cortando; }, get estado() { return estado; }, separarAhora: ejecutar, separarEste, deshacerUnion, entrarCorte, salirCorte };
   window.bisturiInteligente = api;
   return api;
 }
