@@ -27,7 +27,7 @@ import {bedViewTransition,captureBedPlacementState} from './bed-view-switch.js';
 import {sliceMeshByWorldPlane} from './plane-cut.js';
 import {setupCortePlano} from './corte-plano.js?v=20261129j';
 import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261130b';
-import {setupBisturiMagnetico} from './bisturi-magnetico.js?v=20261129d';
+import {setupBisturiMagnetico} from './bisturi-magnetico.js?v=20261202a';
 import {setupBisturiCurvo,setupBisturiCuna} from './bisturi-curvo.js?v=20261123b';
 import {setupBisturi} from './bisturi-herramientas.js?v=20261129d';
 import {repararUnionesT} from './mesh-tjunction.js?v=20261108o';
@@ -137,7 +137,7 @@ function syncGizmoPivot(){
   gizmoPivot.position.copy(c);gizmoTarget.getWorldQuaternion(gizmoPivot.quaternion);gizmoPivot.scale.set(1,1,1);gizmoPivot.updateMatrixWorld(true);
   gizmoStart.pivot.copy(gizmoPivot.matrixWorld);gizmoStart.target.copy(gizmoTarget.matrixWorld);
 }
-function attachGizmo(obj){gizmoTarget=obj;syncGizmoPivot();transform.attach(gizmoPivot);}
+function attachGizmo(obj){gizmoTarget=obj;syncGizmoPivot();if(transform.mode==='scale')transform.detach();else transform.attach(gizmoPivot);}
 transform.addEventListener('mouseDown',()=>syncGizmoPivot());
 transform.addEventListener('objectChange',()=>{
   if(!gizmoTarget||transform.object!==gizmoPivot)return;
@@ -150,6 +150,87 @@ transform.addEventListener('objectChange',()=>{
   local.decompose(gizmoTarget.position,gizmoTarget.quaternion,gizmoTarget.scale);gizmoTarget.updateMatrixWorld(true);
 });
 transform.addEventListener('mouseUp',()=>syncGizmoPivot());
+// ---- Escalar con caja: la pieza queda dentro de un cubo. Las 8 esquinas escalan proporcional
+// (la esquina opuesta queda fija); el punto del centro de cada cara, con el color de su eje,
+// estira solo ese eje (la cara contraria queda fija). Se escala en los ejes propios de la pieza.
+const cajaEscala=(()=>{
+  const grupo=new THREE.Group();grupo.name='Caja de escala';grupo.visible=false;scene.add(grupo);
+  const lineas=new THREE.LineSegments(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xdfe8ff,transparent:true,opacity:.85,depthTest:false}));lineas.renderOrder=30;lineas.visible=false;grupo.add(lineas);
+  const tubo=new THREE.CylinderGeometry(1,1,1,8,1,true),matTubo=new THREE.MeshBasicMaterial({color:0xeef3ff,transparent:true,opacity:.9,depthTest:false}),tubos=[];
+  for(let i=0;i<12;i++){const t=new THREE.Mesh(tubo,matTubo);t.renderOrder=39;grupo.add(t);tubos.push(t)}
+  const esfera=new THREE.BoxGeometry(2,2,2),COL={x:0xff4d5e,y:0x3d8bff,z:0x3ee07a};
+  // en el modelo, y es la altura (Z en pantalla, azul) y z la profundidad (Y, verde)
+  const asas=[];
+  for(const sx of[-1,1])for(const sy of[-1,1])for(const sz of[-1,1])asas.push({d:[sx,sy,sz],eje:null,col:0xffffff});
+  // en el medio de cada línea de la caja, con el color de la dirección de esa línea
+  for(const[k,i]of[['x',0],['y',1],['z',2]])for(const s1 of[-1,1])for(const s2 of[-1,1]){const d=[s1,s2];d.splice(i,0,0);asas.push({d,eje:i,col:COL[k]})}
+  // en el centro de cada cara, con el color del eje que la atraviesa: la cara opuesta queda fija
+  for(const[k,i]of[['x',0],['y',1],['z',2]])for(const sg of[-1,1]){const d=[0,0,0];d[i]=sg;asas.push({d,eje:i,col:COL[k],cara:true})}
+  for(const a of asas){a.m=new THREE.Mesh(esfera,new THREE.MeshBasicMaterial({color:a.col}));a.m.renderOrder=41;grupo.add(a.m);
+    const borde=new THREE.Mesh(esfera,new THREE.MeshBasicMaterial({color:0x0b1630,side:THREE.BackSide}));borde.scale.setScalar(1.3);borde.renderOrder=40;a.m.add(borde)}
+  const etiqueta=document.createElement('div');etiqueta.style.cssText='position:absolute;z-index:20;pointer-events:none;padding:4px 9px;border-radius:8px;background:rgba(8,18,40,.92);color:#f2f6ff;font:600 13px system-ui,sans-serif;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.4);transform:translate(14px,-130%)';etiqueta.hidden=true;
+  const caja=renderer.domElement.parentElement||document.body;caja.appendChild(etiqueta);
+  let obj=null,bb=null,arrastre=null;
+  const activa=()=>gizmoTarget&&transform.mode==='scale'&&tool==='Mover'&&!bedMode&&!explode&&!xray&&meshes.includes(gizmoTarget)&&gizmoTarget.visible&&!!gizmoTarget.geometry;
+  const punto=(d,v=new THREE.Vector3())=>{const c=bb.getCenter(new THREE.Vector3()),h=bb.getSize(new THREE.Vector3()).multiplyScalar(.5);return v.set(c.x+d[0]*h.x,c.y+d[1]*h.y,c.z+d[2]*h.z)};
+  const pantalla=w=>{const r=renderer.domElement.getBoundingClientRect(),v=w.clone().project(camera);return {x:(v.x+1)/2*r.width,y:(1-v.y)/2*r.height,z:v.z}};
+  function actualizar(){
+    if(!activa()){if(grupo.visible){grupo.visible=false;etiqueta.hidden=true}obj=null;return}
+    obj=gizmoTarget;if(!obj.geometry.boundingBox)obj.geometry.computeBoundingBox();bb=obj.geometry.boundingBox;obj.updateWorldMatrix(true,false);
+    grupo.visible=true;
+    const M=obj.matrixWorld,c=[];for(const sx of[-1,1])for(const sy of[-1,1])for(const sz of[-1,1])c.push(punto([sx,sy,sz]).applyMatrix4(M));
+    const ar=[[0,1],[2,3],[4,5],[6,7],[0,2],[1,3],[4,6],[5,7],[0,4],[1,5],[2,6],[3,7]],pos=new Float32Array(72);
+    ar.forEach(([a,b],i)=>{c[a].toArray(pos,6*i);c[b].toArray(pos,6*i+3)});
+    const r=renderer.domElement.getBoundingClientRect(),der=new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0);
+    const pxEn=w=>{const p0=pantalla(w),p1=pantalla(w.clone().add(der));return Math.hypot(p1.x-p0.x,p1.y-p0.y)||1},arriba=new THREE.Vector3(0,1,0);
+    ar.forEach(([a,b],i)=>{const t=tubos[i],m=c[a].clone().add(c[b]).multiplyScalar(.5),d=c[b].clone().sub(c[a]),L=d.length()||1e-6;
+      t.position.copy(m);t.quaternion.setFromUnitVectors(arriba,d.divideScalar(L));const g=1.5/pxEn(m);t.scale.set(g,L,g)});
+    const q=new THREE.Quaternion();obj.matrixWorld.decompose(new THREE.Vector3(),q,new THREE.Vector3());
+    for(const a of asas){const w=punto(a.d).applyMatrix4(M);a.m.position.copy(w);a.m.quaternion.copy(q);
+      const p0=pantalla(w),p1=pantalla(w.clone().add(der)),px=Math.hypot(p1.x-p0.x,p1.y-p0.y)||1;a.m.scale.setScalar((a.eje==null?7:6)/px);a.px=p0;
+      // se adelanta un poco hacia la cámara para que la cama no lo corte; la pieza sí lo tapa
+      a.m.position.addScaledVector(camera.position.clone().sub(w).normalize(),a.m.scale.x*2.2)}
+  }
+  const rayo=new THREE.Raycaster();
+  function tapado(a){ // ¿la pieza queda entre la cámara y el cuadro?
+    const w=a.m.position,dir=w.clone().sub(camera.position),L=dir.length();rayo.set(camera.position,dir.normalize());rayo.far=L-a.m.scale.x*1.5;
+    return rayo.intersectObjects(meshes.filter(m=>m.visible),false).length>0;
+  }
+  function buscar(e){
+    if(!grupo.visible||!obj)return null;const r=renderer.domElement.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,rad=e.pointerType==='mouse'?13:26;
+    let mejor=null,md=rad;for(const a of asas){if(!a.px||a.px.z>1||tapado(a))continue;const d=Math.hypot(a.px.x-x,a.px.y-y);if(d<md){md=d;mejor=a}}return mejor;
+  }
+  const medidas=()=>{const s=bb.getSize(new THREE.Vector3()),e=new THREE.Vector3();obj.matrixWorld.decompose(new THREE.Vector3(),new THREE.Quaternion(),e);return [s.x*Math.abs(e.x),s.z*Math.abs(e.z),s.y*Math.abs(e.y)]};// X, Y, Z del programa
+  function texto(eje){
+    const m=medidas(),boq=Number($('nozzle')?.value)||.4,col=v=>v<boq?'#ff4d5e':v<2*boq?'#ff9f1a':'inherit';
+    if(eje!=null){const k=[0,2,1][eje],n=['X','Y','Z'][k];return `<span style="color:${['#ff4d5e','#3ee07a','#3d8bff'][k]}">${n}</span>: <span style="color:${col(m[k])}">${lon(m[k])}</span>`}
+    return m.map(v=>`<span style="color:${col(v)}">${lon(v).replace(/ (mm|cm)$/,'')}</span>`).join(' × ')+' '+unidadMedida();
+  }
+  caja.addEventListener('pointerdown',e=>{
+    if(e.target!==renderer.domElement||e.button>0)return;actualizar();const a=buscar(e);if(!a)return;
+    e.preventDefault();e.stopImmediatePropagation();
+    save();interactionStart();orbit.enabled=false;
+    // esquina: la opuesta queda fija. Punto de línea: queda fijo el lado menor de ese eje (la base, en la altura)
+    let ancla,hacia;if(a.eje==null||a.cara){ancla=a.d.map(v=>-v);hacia=a.d}else{ancla=a.d.slice();ancla[a.eje]=-1;hacia=a.d.slice();hacia[a.eje]=1}
+    const pA=punto(ancla).applyMatrix4(obj.matrixWorld),pH=punto(hacia).applyMatrix4(obj.matrixWorld),r0=renderer.domElement.getBoundingClientRect();
+    arrastre={id:e.pointerId,a,ancla:punto(ancla),M0:obj.matrixWorld.clone(),sA:pantalla(pA),sH:pantalla(pH),obj,x0:e.clientX-r0.left,y0:e.clientY-r0.top};
+    try{renderer.domElement.setPointerCapture(e.pointerId)}catch(_){}
+    etiqueta.innerHTML=texto(a.eje);etiqueta.hidden=false;mover(e);
+  },{capture:true});
+  function mover(e){
+    const g=arrastre,r=renderer.domElement.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+    const vx=g.sH.x-g.sA.x,vy=g.sH.y-g.sA.y,L2=vx*vx+vy*vy;if(L2<4)return;
+    const f=Math.max(.02,g.a.eje==null||g.a.cara?((x-g.sA.x)*vx+(y-g.sA.y)*vy)/L2:1+((x-g.x0)*vx+(y-g.y0)*vy)/L2),S=g.a.eje==null?[f,f,f]:[1,1,1];if(g.a.eje!=null)S[g.a.eje]=f;
+    const A=g.ancla,T=new THREE.Matrix4().makeTranslation(A.x,A.y,A.z).multiply(new THREE.Matrix4().makeScale(...S)).multiply(new THREE.Matrix4().makeTranslation(-A.x,-A.y,-A.z));
+    const local=g.obj.parent.matrixWorld.clone().invert().multiply(g.M0.clone().multiply(T));
+    local.decompose(g.obj.position,g.obj.quaternion,g.obj.scale);g.obj.updateMatrixWorld(true);dirty=true;
+    etiqueta.innerHTML=texto(g.a.eje);etiqueta.style.left=Math.min(x,r.width-170)+'px';etiqueta.style.top=Math.max(y,56)+'px';avisarActividad(300);
+  }
+  window.addEventListener('pointermove',e=>{if(!arrastre||e.pointerId!==arrastre.id)return;e.preventDefault();e.stopImmediatePropagation();mover(e)},{capture:true});
+  const fin=e=>{if(!arrastre||e.pointerId!==arrastre.id)return;e.stopImmediatePropagation();arrastre=null;etiqueta.hidden=true;orbit.enabled=true;interactionEnd();syncGizmoPivot();updateStats();refreshBeds?.();syncPlacementFields?.()};
+  window.addEventListener('pointerup',fin,{capture:true});window.addEventListener('pointercancel',fin,{capture:true});
+  return {actualizar,get arrastrando(){return !!arrastre}};
+})();
 // Guía de corte transparente. No cambia la geometría ni ejecuta el corte.
 const cutGuide=new THREE.Group();scene.add(cutGuide);
 const guideSurface=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({color:0x35d8ff,transparent:true,opacity:.4,side:THREE.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}));
@@ -2044,7 +2125,8 @@ async function applyV2fConnectors(pair,c){
 // Repaso tras una operación booleana: se cosen las grietas y se cierran agujeros, solo cerca de
 // la zona tocada (caja), así el resto de la malla no cambia.
 async function repasarBooleano(g,caja){
-  const margen=Math.max(3,caja.getSize(new THREE.Vector3()).length()*0.2),O=caja.clone().expandByScalar(margen),I=caja.clone().expandByScalar(margen/2);
+  if(!g.boundingBox)g.computeBoundingBox();const diagG=g.boundingBox.getSize(new THREE.Vector3()).length()||1;
+  const margen=Math.max(Math.min(3,diagG*.015),caja.getSize(new THREE.Vector3()).length()*0.2),O=caja.clone().expandByScalar(margen),I=caja.clone().expandByScalar(margen/2);
   const fuera_I=(x,y,z)=>x<I.min.x||y<I.min.y||z<I.min.z||x>I.max.x||y>I.max.y||z>I.max.z;
   const malos=gg=>{const q=analyzeMeshGeometry(gg,{tolerance:1e-6,maxTriangles:4000000,degenerateEdges:true});return q.level==='unknown'?Infinity:q.boundary+q.nonManifold+q.winding};
   const p=g.attributes.position,ix=g.index,n=(ix?ix.count:p.count)/3,sopa=new Float32Array(n*9),mat=new Int16Array(n);
@@ -2809,7 +2891,7 @@ window.addEventListener('resize',()=>avisarActividad());
 new MutationObserver(()=>avisarActividad(500)).observe(document.body,{subtree:true,childList:true,attributes:true,characterData:true});
 orbit.addEventListener('change',()=>avisarActividad(300));transform.addEventListener('change',()=>avisarActividad(300));
 let firmaRes=-1;
-renderer.setAnimationLoop(t=>{const movio=orbit.update();if(!interactuando){let f=meshes.length;for(const m of meshes)f+=m.geometry.attributes.position.count;if(f!==firmaRes){firmaRes=f;ajustarResolucion()}}gizmoNav.actualizar();marcarSeleccion();actualizarMalla();if(gizmoTarget&&!transform.dragging){if(!meshes.includes(gizmoTarget)||!gizmoTarget.parent)(transform.detach(),gizmoTarget=null);else syncGizmoPivot();}
+renderer.setAnimationLoop(t=>{const movio=orbit.update();if(!interactuando){let f=meshes.length;for(const m of meshes)f+=m.geometry.attributes.position.count;if(f!==firmaRes){firmaRes=f;ajustarResolucion()}}gizmoNav.actualizar();marcarSeleccion();cajaEscala.actualizar();actualizarMalla();if(gizmoTarget&&!transform.dragging){if(!meshes.includes(gizmoTarget)||!gizmoTarget.parent)(transform.detach(),gizmoTarget=null);else syncGizmoPivot();}
   const ahora=performance.now();
   if(!movio&&ahora>actividadHasta&&!gizmoNav.animando()&&ahora-ultimoDibujo<1000)return;
   ultimoDibujo=ahora;if(grupoCortesParciales.children.length)seguirMarcasCortes();renderer.render(scene,camera)});
@@ -3160,7 +3242,9 @@ async function cutFreeShape(target,cortadores,pull){
   // Repaso final con la reparación automática (cierra las grietas que deja la operación booleana).
   // Repaso: se cosen las grietas del booleano y se cierran agujeros. En mallas grandes solo se
   // repara la zona del corte (el resto no cambia), así no hay que procesar millones de triángulos.
-  const caja=new THREE.Box3().setFromBufferAttribute(cortadores.hueco.attributes.position),margen=Math.max(3,caja.getSize(new THREE.Vector3()).length()*0.2);
+  // Medidas relativas al tamaño del modelo (puede venir en milímetros o en metros).
+  gs.computeBoundingBox();const diagM=gs.boundingBox.getSize(new THREE.Vector3()).length()||1;
+  const caja=new THREE.Box3().setFromBufferAttribute(cortadores.hueco.attributes.position),margen=Math.max(diagM*.015,caja.getSize(new THREE.Vector3()).length()*0.2);
   const O=caja.clone().expandByScalar(margen),I=caja.clone().expandByScalar(margen/2);
   const fuera_I=(x,y,z)=>x<I.min.x||y<I.min.y||z<I.min.z||x>I.max.x||y>I.max.y||z>I.max.z;
   const malos=g=>{const q=analyzeMeshGeometry(g,{tolerance:1e-6,maxTriangles:4000000,degenerateEdges:true});return q.level==='unknown'?Infinity:q.boundary+q.nonManifold+q.winding};
@@ -3186,28 +3270,86 @@ async function cutFreeShape(target,cortadores,pull){
     const todo=new Float32Array(rS.length+z.sopa.length),tm=new Int16Array(rM.length+z.mat.length);todo.set(rS);todo.set(z.sopa,rS.length);tm.set(rM);tm.set(z.mat,rM.length);
     const out=geometryFromSoup(todo,tm,id4);return out;
   }
+  // ---- Corte por zonas (más rápido y seguro) ----
+  // · El modelo se separa en sus partes cerradas (un modelo hecho con piezas metidas, como en Tinkercad,
+  //   tiene varias superpuestas): cada parte se corta sola, porque cortar piezas superpuestas sale roto.
+  // · Las partes que el cortador no toca pasan sin cambios. En una parte grande solo se opera con las
+  //   caras cercanas al cortador; las caras del cortador se clasifican contra la parte completa.
+  if(!bvhLib)bvhLib=await import('three-mesh-bvh').catch(()=>null);
   const ev=new csg.Evaluator();ev.attributes=['position'];ev.useGroups=true;
-  const vacio=x=>!x.geometry.attributes.position||x.geometry.attributes.position.count<9;
-  const a=new csg.Brush(gs,mats);a.updateMatrixWorld(true);
-  // Limpieza tras el booleano: se prueban varias y se queda la que deja menos defectos.
-  async function limpiar(res){
-    let mejor=res.geometry,mm=malos(mejor);const prueba=x=>{const v=malos(x);if(v<mm){if(mejor!==res.geometry)mejor.dispose();mejor=x;mm=v}else if(x!==mejor&&x!==res.geometry)x.dispose()};
-    for(const e of [1e4,1e3]){if(!mm)break;prueba(limpiarCosturas(res.geometry,e))}
-    if(mm){const r=await repasar(mejor);if(r!==mejor){prueba(r);if(mm)prueba(limpiarCosturas(mejor,1e3))}}
-    if(mejor!==res.geometry){res.geometry.dispose();res.geometry=mejor}
-    return mm;
+  const P=gs.attributes.position.array,IX=gs.index.array,nF=IX.length/3,capIdx=mats.length,todos=[...mats,capMat],idxMat=new Map(mats.map((m,i)=>[m,i]));
+  const matF=new Int16Array(nF);for(const gr of gs.groups)for(let f=gr.start/3;f<Math.min(nF,(gr.start+gr.count)/3);f++)matF[f]=gr.materialIndex??0;
+  // partes cerradas (por vértices compartidos)
+  const padre=new Int32Array(P.length/3).map((_,i)=>i),raiz=x=>{while(padre[x]!==x)x=padre[x]=padre[padre[x]];return x};
+  for(let f=0;f<nF;f++){const a=raiz(IX[3*f]);for(let k=1;k<3;k++){const b=raiz(IX[3*f+k]);if(a!==b)padre[b]=a}}
+  const comps=new Map();for(let f=0;f<nF;f++){const r=raiz(IX[3*f]);let l=comps.get(r);if(!l)comps.set(r,l=[]);l.push(f)}
+  // caja de cada cara (una sola vez para todas las variantes)
+  const CB=new Float32Array(nF*6);for(let f=0;f<nF;f++){let a=Infinity,b=Infinity,c=Infinity,d=-Infinity,e=-Infinity,g=-Infinity;for(let k=0;k<3;k++){const v=3*IX[3*f+k],x=P[v],y=P[v+1],z=P[v+2];if(x<a)a=x;if(y<b)b=y;if(z<c)c=z;if(x>d)d=x;if(y>e)e=y;if(z>g)g=z}CB.set([a,b,c,d,e,g],6*f)}
+  const tocaCaja=(f,B)=>!(CB[6*f+3]<B.min.x||CB[6*f]>B.max.x||CB[6*f+4]<B.min.y||CB[6*f+1]>B.max.y||CB[6*f+5]<B.min.z||CB[6*f+2]>B.max.z);
+  const cajaComp=new Map();for(const [r,caras] of comps){const b=new THREE.Box3();for(const f of caras){b.min.x=Math.min(b.min.x,CB[6*f]);b.min.y=Math.min(b.min.y,CB[6*f+1]);b.min.z=Math.min(b.min.z,CB[6*f+2]);b.max.x=Math.max(b.max.x,CB[6*f+3]);b.max.y=Math.max(b.max.y,CB[6*f+4]);b.max.z=Math.max(b.max.z,CB[6*f+5])}cajaComp.set(r,b)}
+  const bvhComp=new Map(); // árbol de búsqueda de cada parte, se arma solo si hace falta y se reutiliza
+  const cajaC=new THREE.Box3().setFromBufferAttribute(cortadores.hueco.attributes.position).union(new THREE.Box3().setFromBufferAttribute(cortadores.pieza.attributes.position));
+  const pushF=(arr,mt,f)=>{for(let k=0;k<3;k++){const v=IX[3*f+k];arr.push(P[3*v],P[3*v+1],P[3*v+2])}mt.push(matF[f])};
+  const recorrer=(res,fn)=>{const g=res.geometry,p=g.attributes.position,ix=g.index,n=(ix?ix.count:p.count)/3,ms=Array.isArray(res.material)?res.material:[res.material];
+    const mi=new Int32Array(n).fill(-1);for(const gr of g.groups){const m=ms[gr.materialIndex??0];const v=m===capMat?-1:(idxMat.get(m)??0);for(let f=gr.start/3;f<Math.min(n,(gr.start+gr.count)/3);f++)mi[f]=v}
+    for(let f=0;f<n;f++){const t=new Array(9);for(let k=0;k<3;k++){const v=ix?ix.getX(3*f+k):3*f+k;t[3*k]=p.getX(v);t[3*k+1]=p.getY(v);t[3*k+2]=p.getZ(v)}fn(t,mi[f])}};
+  const rev=t=>[t[0],t[1],t[2],t[6],t[7],t[8],t[3],t[4],t[5]];
+  async function cortarVariante(c){
+    const bH=new csg.Brush(soldar(c.hueco),capMat),bP=new csg.Brush(soldar(c.pieza),capMat);bH.updateMatrixWorld(true);bP.updateMatrixWorld(true);
+    const dS=[],dM=[],fS=[],fM=[],lejosS=[],lejosM=[];let tocadas=0,nCerca=0,sueltaEnPieza=0;
+    for(const [raizC,caras] of comps){
+      const bc=cajaComp.get(raizC);
+      if(!bc.intersectsBox(cajaC)){for(const f of caras)pushF(lejosS,lejosM,f);continue}
+      const cerca=caras.filter(f=>tocaCaja(f,O)),entera=cerca.length===caras.length;
+      if(!entera)for(const f of caras)if(!tocaCaja(f,O))pushF(lejosS,lejosM,f);
+      nCerca+=cerca.length;
+      cerca.sort((a,b)=>matF[a]-matF[b]);
+      const ix=new Uint32Array(cerca.length*3);cerca.forEach((f,i)=>{ix[3*i]=IX[3*f];ix[3*i+1]=IX[3*f+1];ix[3*i+2]=IX[3*f+2]});
+      const gN=new THREE.BufferGeometry();gN.setAttribute('position',gs.attributes.position);gN.setIndex(new THREE.BufferAttribute(ix,1));
+      for(let i=0;i<cerca.length;){const m=matF[cerca[i]];let j=i;while(j<cerca.length&&matF[cerca[j]]===m)j++;gN.addGroup(3*i,3*(j-i),m);i=j}
+      const aN=new csg.Brush(gN,mats);aN.updateMatrixWorld(true);
+      const [rI,rUP]=ev.evaluate(aN,bP,[csg.INTERSECTION,csg.ADDITION],[new csg.Brush(),new csg.Brush()]);
+      const [rD,rUH]=ev.evaluate(aN,bH,[csg.SUBTRACTION,csg.ADDITION],[new csg.Brush(),new csg.Brush()]);
+      let haypieza=false;const candP=[],candH=[];
+      recorrer(rI,(t,m)=>{if(m>=0){dS.push(...t);dM.push(m);haypieza=true}else if(entera){dS.push(...t);dM.push(capIdx)}else candP.push(t)});
+      recorrer(rD,(t,m)=>{if(m>=0){fS.push(...t);fM.push(m)}else if(entera){fS.push(...t);fM.push(capIdx)}else candH.push(rev(t))});
+      if(!entera){recorrer(rUP,(t,m)=>{if(m<0)candP.push(t)});recorrer(rUH,(t,m)=>{if(m<0)candH.push(t)})}
+      for(const r of [rI,rUP,rD,rUH])r.geometry.dispose();gN.setIndex(null);
+      if(haypieza)tocadas++;
+      if(!entera&&(candP.length||candH.length)){
+        // las caras del cortador se clasifican contra la parte COMPLETA (dentro: son la tapa del corte)
+        let bvh=bvhComp.get(raizC);
+        if(!bvh){const ixC=new Uint32Array(caras.length*3);caras.forEach((f,i)=>{ixC[3*i]=IX[3*f];ixC[3*i+1]=IX[3*f+1];ixC[3*i+2]=IX[3*f+2]});
+          const gC=new THREE.BufferGeometry();gC.setAttribute('position',gs.attributes.position);gC.setIndex(new THREE.BufferAttribute(ixC,1));bvh=new bvhLib.MeshBVH(gC,{indirect:true});bvhComp.set(raizC,bvh)}
+        const ray=new THREE.Ray(),dirs=[new THREE.Vector3(.31,.82,.48).normalize(),new THREE.Vector3(-.67,.21,.71).normalize(),new THREE.Vector3(.52,-.63,-.57).normalize()];
+        const dentroDe=t=>{const x=(t[0]+t[3]+t[6])/3,y=(t[1]+t[4]+t[7])/3,z=(t[2]+t[5]+t[8])/3;let n=0;for(const d of dirs){ray.origin.set(x,y,z);ray.direction.copy(d);const h=bvh.raycastFirst(ray,THREE.DoubleSide);if(h&&h.face&&d.dot(h.face.normal)>0)n++}return n>=2};
+        for(const t of candP)if(dentroDe(t)){dS.push(...t);dM.push(capIdx)}
+        for(const t of candH)if(dentroDe(t)){fS.push(...rev(t));fM.push(capIdx)}
+      }
+    }
+    if(!tocadas||!dS.length)throw Error('El trazo no corta material de la pieza. Dibuja sobre la figura.');
+    if(!fS.length&&!lejosS.length)throw Error('El trazo abarca toda la pieza; dibuja una zona más pequeña.');
+    return {dS,dM,fS,fM,lejosS,lejosM,nCerca};
   }
-  // Variantes del cortador (por ejemplo desplazado una centésima): si una deja defectos se prueba la siguiente.
-  // En la Demostración solo se calcula la primera (más rápido); al cortar se prueban todas.
-  const variantes=enVistaPrevia?[cortadores]:[cortadores,...(cortadores.alternativas||[])];let dentro=null,fuera=null,mejorTotal=Infinity;
+  // Repaso de la zona del corte: se cosen las uniones en T y se cierran grietas (lo lejano no se toca).
+  async function repasarZona(sopa,mt){
+    if(!mt.length)return {sopa:new Float32Array(0),mat:new Int16Array(0)};
+    let g=geometryFromSoup(Float32Array.from(sopa),Int16Array.from(mt),id4);
+    for(let k=0;k<3;k++){const g2=repararUnionesT(THREE,g,{fijo:fuera_I});g.dispose();g=g2}
+    const g3=limpiarCosturas(g,1e6/diagM);if(g3!==g){g.dispose();g=g3}
+    if(mt.length<=200000){try{const r=await repararMalla(THREE,g,{fijo:fuera_I,orientarCaras:false});g.dispose();g=r.geometry}catch(e){console.warn(e)}}
+    const s=aSopa(g);g.dispose();return s;
+  }
+  const variantes=enVistaPrevia?[cortadores]:[cortadores,...(cortadores.alternativas||[])];let dentro=null,fuera=null,mejorTotal=Infinity,primerError=null,infoResto=null;
   for(let i=0;i<variantes.length;i++){
-    const c=variantes[i],bH=new csg.Brush(soldar(c.hueco),capMat),bP=new csg.Brush(soldar(c.pieza),capMat);bH.updateMatrixWorld(true);bP.updateMatrixWorld(true);
-    // La pieza sale del cortador encogido (holgura); el hueco, del cortador exacto.
-    const d=ev.evaluate(a,bP,csg.INTERSECTION),f=ev.evaluate(a,bH,csg.SUBTRACTION);
-    if(vacio(d)){if(i===0)throw Error('El trazo no corta material de la pieza. Dibuja sobre la figura.');continue}
-    if(vacio(f)){if(i===0)throw Error('El trazo abarca toda la pieza; dibuja una zona más pequeña.');continue}
-    const total=(await limpiar(d))+(await limpiar(f));
-    if(total<mejorTotal){dentro?.geometry.dispose();fuera?.geometry.dispose();dentro=d;fuera=f;mejorTotal=total}else{d.geometry.dispose();f.geometry.dispose()}
+    let r;try{r=await cortarVariante(variantes[i])}catch(e){if(i===0)throw e;continue}
+    const zP=await repasarZona(r.dS,r.dM),zR=await repasarZona(r.fS,r.fM);
+    const gP=geometryFromSoup(zP.sopa,zP.mat,id4),mP=malos(gP);
+    const lejos=Float32Array.from(r.lejosS),todo=new Float32Array(lejos.length+zR.sopa.length),tm=new Int16Array(r.lejosM.length+zR.mat.length);
+    todo.set(lejos);todo.set(zR.sopa,lejos.length);tm.set(r.lejosM);tm.set(zR.mat,r.lejosM.length);
+    const gR=geometryFromSoup(todo,tm,id4);
+    const total=mP;
+    if(total<mejorTotal){dentro?.geometry.dispose();fuera?.geometry.dispose();dentro={geometry:gP,material:todos};fuera={geometry:gR,material:todos};mejorTotal=total;infoResto=r.lejosM.length}else{gP.dispose();gR.dispose()}
     if(mejorTotal===0)break;
   }
   save();(transform.detach(),gizmoTarget=null);
@@ -3221,6 +3363,9 @@ async function cutFreeShape(target,cortadores,pull){
   if(sourceBed){sourceBed.items=sourceBed.items.filter(id=>id!==target.uuid);delete sourceBed.placements[target.uuid]}
   if(pull)separateForReview(pieza,pull.dir,pull.distance);
   selected=pieza;cutPair=[];syncResultButtons();dirty=true;refreshBeds();updateList();updateStats();
+  // Revisión ligera: en un resto grande, lo lejano no cambió y la zona del corte ya se repasó; no se
+  // vuelve a analizar entero (eran millones de triángulos).
+  if(infoResto>300000)analisisCache.set(resto.geometry,null);
   if(!enVistaPrevia)setTimeout(()=>revisarPiezas([pieza,resto],'corte'),0);
   const q=analyzeMeshGeometry(pieza.geometry,{tolerance:1e-6,maxTriangles:4000000,degenerateEdges:true});
   return {pieza,resto,cerrada:q.level!=='unknown'&&q.boundary===0};
@@ -3827,7 +3972,7 @@ async function restarIncrustadas(lista){
   else if(fallos)status(`Separación hecha: ${lista.length} pieza(s). No se pudo abrir el hueco de las piezas metidas sin dañar la malla; quedaron como estaban.${nota}`);
 }
 setupSeparacionInteligente(ctxIntel);
-setupBisturiMagnetico(Object.assign(Object.create(ctxIntel),{vistaPorCorte,aplicar:(t,p,n)=>ctxIntel.aplicar(t,p,n),revisar:l=>revisarPiezas(l,'corte')}));
+setupBisturiMagnetico(Object.assign(Object.create(ctxIntel),{espera:(on,t)=>espera(on,t),esperarLibre:()=>new Promise(r=>{const t=()=>esperas?setTimeout(t,100):r();setTimeout(t,50)}),cutFreeShape,marcaDeshacer:()=>undo.length,unirDeshacer:n=>{if(undo.length>n+1)undo.splice(n+1)},vistaPorCorte,aplicar:(t,p,n)=>ctxIntel.aplicar(t,p,n),revisar:l=>revisarPiezas(l,'corte')}));
 // Bisturí curvo: varios cortes (uno por pieza atravesada) quedan en un solo «Deshacer».
 setupBisturiCurvo(Object.assign(Object.create(ctxIntel),{vistaPorCorte,cutFreeShape,marcaDeshacer:()=>undo.length,unirDeshacer:n=>{if(undo.length>n+1)undo.splice(n+1)}}));
 // Bisturí cuña: piezas que se incrustan (pelo, barba, ojos…), con la misma maquinaria de corte que el Bisturí curvo.
