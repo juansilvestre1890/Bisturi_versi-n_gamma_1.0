@@ -1,3 +1,4 @@
+import earcut from './earcut.js';
 import {loadRaycastAcceleration,accelerateSurfaceMeshes} from './raycast-acceleration.js';
 import {createSurfaceSelector} from './selection-client.js';
 import {setupCurvedPanel} from './curved-ui.js';
@@ -18,18 +19,18 @@ import {surfacePreviewCounts} from './surface-preview.js';
 import {validateAlignmentPinSpec} from './alignment-pin.js';
 import {validateDovetailSpec,assertDovetailVolumeChange} from './dovetail-connector.js';
 import {dovetailGeometry,cylindricalGeometry} from './connector-geometry.js';
-import {aplicarEncastreExacto,prismaSuelto,colaDeMilano} from './encastre-exacto.js?v=20261124b';
-import {encastresEnCorte,diagnostico as diagEncastre} from './nucleo-encastres.js?v=20261108a';
+import {aplicarEncastreExacto,prismaSuelto,colaDeMilano} from './encastre-exacto.js?v=20261204c';
+import {encastresEnCorte,diagnostico as diagEncastre} from './nucleo-encastres.js?v=20261204c';
 import {dovetailOutline} from './dovetail-connector.js';
-import {assertRectangularVolumeChange} from './rectangular-connector.js';
+import {assertRectangularVolumeChange} from './rectangular-connector.js?v=20261204c';
 import {recoverBedLayout,assertBedLayoutRoundTrip} from './bed-project-roundtrip.js';
 import {bedViewTransition,captureBedPlacementState} from './bed-view-switch.js';
-import {sliceMeshByWorldPlane} from './plane-cut.js';
-import {setupCortePlano} from './corte-plano.js?v=20261129j';
-import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261130b';
-import {setupBisturiMagnetico} from './bisturi-magnetico.js?v=20261202a';
-import {setupBisturiCurvo,setupBisturiCuna} from './bisturi-curvo.js?v=20261123b';
-import {setupBisturi} from './bisturi-herramientas.js?v=20261129d';
+import {sliceMeshByWorldPlane} from './plane-cut.js?v=20261204c';
+import {setupCortePlano} from './corte-plano.js?v=20261204a';
+import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261204b';
+import {setupBisturiMagnetico} from './bisturi-magnetico.js?v=20261204h';
+import {setupBisturiCurvo,setupBisturiCuna} from './bisturi-curvo.js?v=20261204a';
+import {setupBisturi} from './bisturi-herramientas.js?v=20261204a';
 import {repararUnionesT} from './mesh-tjunction.js?v=20261108o';
 import {cruzaCuadrado,pegarFuera} from './plano-finito.js?v=20261108p';
 import {detectarZona} from './bisturi-auto.js?v=20261108o';
@@ -39,12 +40,12 @@ import {buildSelectionCaps,appendCap} from './surface-cap.js';
 import {analyzeMeshGeometry} from './mesh-quality.js';
 import {verifyOperationInput} from './operation-preflight.js';
 import {assertCutVolumeConservation,signedMeshVolume} from './volume-integrity.js';
-import {assertConnectorBooleanVolumeChanges} from './connector-volume-integrity.js';
+import {assertConnectorBooleanVolumeChanges} from './connector-volume-integrity.js?v=20261204c';
 import {assertCutHalfspaces} from './cut-result-integrity.js';
 import {assertMatchingCutSeams} from './cut-seam-integrity.js';
-import {inspectConnectorSpec, assertConnectorDepthFits, assertRadialWallSamples, assertConnectorPostBooleanMeasurements} from './connector-validation.js';
+import {inspectConnectorSpec, assertConnectorDepthFits, assertRadialWallSamples, assertConnectorPostBooleanMeasurements} from './connector-validation.js?v=20261204c';
 import {classifyImportedMesh} from './import-diagnostics.js';
-import {buildGeneralReport} from './general-report.js';
+import {buildGeneralReport} from './general-report.js?v=20261204c';
 import {chooseModelBundle,resourceName} from './model-bundle.js';
 import {prepareSmallHoleRepair} from './mesh-repair.js';
 import {repararMalla} from './reparar-malla.js?v=20261127b';
@@ -77,7 +78,7 @@ async function loadCSG(){
     const module=await csgPromise;
     if(!module.Brush||!module.Evaluator||module.ADDITION===undefined||module.SUBTRACTION===undefined)throw Error('Módulo CSG incompleto.');
     return module;
-  }catch(error){csgPromise=null;throw Error('No se pudo cargar el motor de encastres. Comprueba la conexión e inténtalo de nuevo.');}
+  }catch(error){csgPromise=null;throw Error('No se pudo cargar el motor de encajes. Comprueba la conexión e inténtalo de nuevo.');}
   finally{button.disabled=false;}
 }
 const scene=new THREE.Scene();scene.background=new THREE.Color('#0a1a2e');
@@ -150,6 +151,31 @@ transform.addEventListener('objectChange',()=>{
   local.decompose(gizmoTarget.position,gizmoTarget.quaternion,gizmoTarget.scale);gizmoTarget.updateMatrixWorld(true);
 });
 transform.addEventListener('mouseUp',()=>syncGizmoPivot());
+// ¿Un punto del mundo se ve desde la cámara, o lo tapa algún objeto? Lo usan las herramientas con
+// puntos (cuña, imán, bisturí libre) para no dibujarlos como si atravesaran la figura.
+const rayoVisible=new THREE.Raycaster();rayoVisible.firstHitOnly=true;
+const radioVisible=lista=>{let r=0;for(const m of lista){const g=m.geometry;if(!g.boundingSphere)g.computeBoundingSphere();r=Math.max(r,g.boundingSphere.radius*m.matrixWorld.getMaxScaleOnAxis())}return r};
+window.bisturiVisible=w=>{
+  const lista=meshes.filter(m=>m.visible&&!m.userData.bisturiAlignmentPin);if(!lista.length)return true;
+  let o,d,L;
+  if(camera.isOrthographicCamera){d=camera.getWorldDirection(new THREE.Vector3());L=1e5;o=w.clone().addScaledVector(d,-L)}
+  else{o=camera.position;d=w.clone().sub(o);L=d.length();if(L<1e-9)return true;d.divideScalar(L)}
+  rayoVisible.set(o,d);rayoVisible.near=0;rayoVisible.far=Math.max(0,L-Math.max(L*.02,radioVisible(lista)*.012));
+  const far=rayoVisible.far;if(far<=0)return true;
+  for(const m of lista){const b=bvhVisible(m);if(!b)continue;
+    const inv=m.matrixWorld.clone().invert(),r=rayoVisible.ray.clone().applyMatrix4(inv),h=b.raycastFirst(r,THREE.DoubleSide);
+    if(h&&h.point.applyMatrix4(m.matrixWorld).distanceTo(o)<far)return false}
+  return true;
+};
+// árbol de búsqueda propio por geometría (se arma una vez; sin él, el punto se da por visible)
+const bvhVis=new WeakMap();let cargandoBVH=null;
+function bvhVisible(m){
+  const g=m.geometry;if(!g?.attributes?.position)return null;
+  if(bvhVis.has(g))return bvhVis.get(g);
+  if(!bvhLib){cargandoBVH??=import('three-mesh-bvh').then(x=>{bvhLib=x;window.bisturiRedibujar?.()}).catch(()=>{});return null}
+  let b=null;try{const g2=new THREE.BufferGeometry();g2.setAttribute('position',g.attributes.position);if(g.index)g2.setIndex(new THREE.BufferAttribute(g.index.array.slice(),1));b=new bvhLib.MeshBVH(g2)}catch(e){b=null}
+  bvhVis.set(g,b);return b;
+}
 // ---- Escalar con caja: la pieza queda dentro de un cubo. Las 8 esquinas escalan proporcional
 // (la esquina opuesta queda fija); el punto del centro de cada cara, con el color de su eje,
 // estira solo ese eje (la cara contraria queda fija). Se escala en los ejes propios de la pieza.
@@ -166,7 +192,8 @@ const cajaEscala=(()=>{
   for(const[k,i]of[['x',0],['y',1],['z',2]])for(const s1 of[-1,1])for(const s2 of[-1,1]){const d=[s1,s2];d.splice(i,0,0);asas.push({d,eje:i,col:COL[k]})}
   // en el centro de cada cara, con el color del eje que la atraviesa: la cara opuesta queda fija
   for(const[k,i]of[['x',0],['y',1],['z',2]])for(const sg of[-1,1]){const d=[0,0,0];d[i]=sg;asas.push({d,eje:i,col:COL[k],cara:true})}
-  for(const a of asas){a.m=new THREE.Mesh(esfera,new THREE.MeshBasicMaterial({color:a.col}));a.m.renderOrder=41;grupo.add(a.m);
+  let ejeMundo=[0,1,2],deFrente=[false,false,false];const COLM=[0xff4d5e,0x3d8bff,0x3ee07a];
+  for(const a of asas){a.m=new THREE.Mesh(esfera,new THREE.MeshBasicMaterial({color:a.col,transparent:true}));a.m.renderOrder=41;grupo.add(a.m);
     const borde=new THREE.Mesh(esfera,new THREE.MeshBasicMaterial({color:0x0b1630,side:THREE.BackSide}));borde.scale.setScalar(1.3);borde.renderOrder=40;a.m.add(borde)}
   const etiqueta=document.createElement('div');etiqueta.style.cssText='position:absolute;z-index:20;pointer-events:none;padding:4px 9px;border-radius:8px;background:rgba(8,18,40,.92);color:#f2f6ff;font:600 13px system-ui,sans-serif;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.4);transform:translate(14px,-130%)';etiqueta.hidden=true;
   const caja=renderer.domElement.parentElement||document.body;caja.appendChild(etiqueta);
@@ -186,8 +213,14 @@ const cajaEscala=(()=>{
     ar.forEach(([a,b],i)=>{const t=tubos[i],m=c[a].clone().add(c[b]).multiplyScalar(.5),d=c[b].clone().sub(c[a]),L=d.length()||1e-6;
       t.position.copy(m);t.quaternion.setFromUnitVectors(arriba,d.divideScalar(L));const g=1.5/pxEn(m);t.scale.set(g,L,g)});
     const q=new THREE.Quaternion();obj.matrixWorld.decompose(new THREE.Vector3(),q,new THREE.Vector3());
+    // cada eje de la pieza toma el color del eje del programa con el que coincide (la pieza puede venir girada)
+    ejeMundo=[0,1,2].map(i=>{const v=new THREE.Vector3().setFromMatrixColumn(M,i);const a=[Math.abs(v.x),Math.abs(v.y),Math.abs(v.z)];return a.indexOf(Math.max(...a))});
+    // ¿el eje se ve casi de punta (apunta hacia la cámara)? Entonces sus cuadros no se pueden agarrar.
+    const cen=bb.getCenter(new THREE.Vector3()).applyMatrix4(M),pc=pantalla(cen),ppm=pxEn(cen);
+    deFrente=[0,1,2].map(i=>{const d=[0,0,0];d[i]=1;const w=punto(d).applyMatrix4(M),largo=w.distanceTo(cen)||1e-9,ps=pantalla(w);return Math.hypot(ps.x-pc.x,ps.y-pc.y)<.3*largo*ppm});
     for(const a of asas){const w=punto(a.d).applyMatrix4(M);a.m.position.copy(w);a.m.quaternion.copy(q);
       const p0=pantalla(w),p1=pantalla(w.clone().add(der)),px=Math.hypot(p1.x-p0.x,p1.y-p0.y)||1;a.m.scale.setScalar((a.eje==null?7:6)/px);a.px=p0;
+      if(a.eje!=null){a.m.material.color.setHex(COLM[ejeMundo[a.eje]]);a.apagado=deFrente[a.eje];a.m.material.opacity=a.apagado?.3:1}
       // se adelanta un poco hacia la cámara para que la cama no lo corte; la pieza sí lo tapa
       a.m.position.addScaledVector(camera.position.clone().sub(w).normalize(),a.m.scale.x*2.2)}
   }
@@ -198,12 +231,12 @@ const cajaEscala=(()=>{
   }
   function buscar(e){
     if(!grupo.visible||!obj)return null;const r=renderer.domElement.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,rad=e.pointerType==='mouse'?13:26;
-    let mejor=null,md=rad;for(const a of asas){if(!a.px||a.px.z>1||tapado(a))continue;const d=Math.hypot(a.px.x-x,a.px.y-y);if(d<md){md=d;mejor=a}}return mejor;
+    let mejor=null,md=rad;for(const a of asas){if(!a.px||a.px.z>1||a.apagado||tapado(a))continue;const d=Math.hypot(a.px.x-x,a.px.y-y);if(d<md){md=d;mejor=a}}return mejor;
   }
-  const medidas=()=>{const s=bb.getSize(new THREE.Vector3()),e=new THREE.Vector3();obj.matrixWorld.decompose(new THREE.Vector3(),new THREE.Quaternion(),e);return [s.x*Math.abs(e.x),s.z*Math.abs(e.z),s.y*Math.abs(e.y)]};// X, Y, Z del programa
+  const medidas=()=>{const s=bb.getSize(new THREE.Vector3()),e=new THREE.Vector3();obj.matrixWorld.decompose(new THREE.Vector3(),new THREE.Quaternion(),e);const l=[s.x*Math.abs(e.x),s.y*Math.abs(e.y),s.z*Math.abs(e.z)],w=[0,0,0];for(let i=0;i<3;i++)w[ejeMundo[i]]=l[i];return [w[0],w[2],w[1]]};// X, Y, Z del programa
   function texto(eje){
     const m=medidas(),boq=Number($('nozzle')?.value)||.4,col=v=>v<boq?'#ff4d5e':v<2*boq?'#ff9f1a':'inherit';
-    if(eje!=null){const k=[0,2,1][eje],n=['X','Y','Z'][k];return `<span style="color:${['#ff4d5e','#3ee07a','#3d8bff'][k]}">${n}</span>: <span style="color:${col(m[k])}">${lon(m[k])}</span>`}
+    if(eje!=null){const k=[0,2,1][ejeMundo[eje]],n=['X','Y','Z'][k];return `<span style="color:${['#ff4d5e','#3ee07a','#3d8bff'][k]}">${n}</span>: <span style="color:${col(m[k])}">${lon(m[k])}</span>`}
     return m.map(v=>`<span style="color:${col(v)}">${lon(v).replace(/ (mm|cm)$/,'')}</span>`).join(' × ')+' '+unidadMedida();
   }
   caja.addEventListener('pointerdown',e=>{
@@ -211,16 +244,29 @@ const cajaEscala=(()=>{
     e.preventDefault();e.stopImmediatePropagation();
     save();interactionStart();orbit.enabled=false;
     // esquina: la opuesta queda fija. Punto de línea: queda fijo el lado menor de ese eje (la base, en la altura)
-    let ancla,hacia;if(a.eje==null||a.cara){ancla=a.d.map(v=>-v);hacia=a.d}else{ancla=a.d.slice();ancla[a.eje]=-1;hacia=a.d.slice();hacia[a.eje]=1}
-    const pA=punto(ancla).applyMatrix4(obj.matrixWorld),pH=punto(hacia).applyMatrix4(obj.matrixWorld),r0=renderer.domElement.getBoundingClientRect();
-    arrastre={id:e.pointerId,a,ancla:punto(ancla),M0:obj.matrixWorld.clone(),sA:pantalla(pA),sH:pantalla(pH),obj,x0:e.clientX-r0.left,y0:e.clientY-r0.top};
+    // Esquina: la opuesta queda fija. Centro de cara: la cara opuesta. Medio de línea: el lado contrario
+    // a hacia donde se empieza a tirar (se decide al mover). Solo cuenta el movimiento a lo largo del eje.
+    const r0=renderer.domElement.getBoundingClientRect();
+    arrastre={id:e.pointerId,a,M0:obj.matrixWorld.clone(),obj,x0:e.clientX-r0.left,y0:e.clientY-r0.top,listo:false};
+    const lado=s2=>{let ancla,hacia;if(a.eje==null||a.cara){ancla=a.d.map(v=>-v);hacia=a.d}else{ancla=a.d.slice();ancla[a.eje]=-s2;hacia=a.d.slice();hacia[a.eje]=s2}
+      const pA=pantalla(punto(ancla).applyMatrix4(obj.matrixWorld)),pH=pantalla(punto(hacia).applyMatrix4(obj.matrixWorld));return {ancla:punto(ancla),sA:pA,sH:pH}};
+    arrastre.lado=lado;if(a.eje==null||a.cara)Object.assign(arrastre,lado(1));
+    else{const l=lado(1);arrastre.ejeX=l.sH.x-l.sA.x;arrastre.ejeY=l.sH.y-l.sA.y}
     try{renderer.domElement.setPointerCapture(e.pointerId)}catch(_){}
-    etiqueta.innerHTML=texto(a.eje);etiqueta.hidden=false;mover(e);
+    etiqueta.innerHTML=texto(a.eje);etiqueta.hidden=false;
   },{capture:true});
   function mover(e){
-    const g=arrastre,r=renderer.domElement.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+    const g=arrastre,r=renderer.domElement.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,dx=x-g.x0,dy=y-g.y0;
+    if(!g.listo){ // el dedo tiene que recorrer unos píxeles antes de cambiar nada
+      if(g.a.eje!=null){const L=Math.hypot(g.ejeX??(g.sH.x-g.sA.x),g.ejeY??(g.sH.y-g.sA.y))||1,t=(dx*(g.ejeX??(g.sH.x-g.sA.x))+dy*(g.ejeY??(g.sH.y-g.sA.y)))/L;
+        // solo arranca si el dedo va a lo largo del eje (no de lado)
+        if(Math.abs(t)<6||Math.abs(t)<.6*Math.hypot(dx,dy))return;
+        if(!g.a.cara)Object.assign(g,g.lado(t>0?1:-1))}
+      else if(Math.hypot(dx,dy)<6)return;
+      g.listo=true}
     const vx=g.sH.x-g.sA.x,vy=g.sH.y-g.sA.y,L2=vx*vx+vy*vy;if(L2<4)return;
-    const f=Math.max(.02,g.a.eje==null||g.a.cara?((x-g.sA.x)*vx+(y-g.sA.y)*vy)/L2:1+((x-g.x0)*vx+(y-g.y0)*vy)/L2),S=g.a.eje==null?[f,f,f]:[1,1,1];if(g.a.eje!=null)S[g.a.eje]=f;
+    // f: cuánto se aleja (a lo largo del eje) el punto agarrado del lado fijo; 1 = sin cambio
+    const f=Math.max(.02,1+(dx*vx+dy*vy)/L2),S=g.a.eje==null?[f,f,f]:[1,1,1];if(g.a.eje!=null)S[g.a.eje]=f;
     const A=g.ancla,T=new THREE.Matrix4().makeTranslation(A.x,A.y,A.z).multiply(new THREE.Matrix4().makeScale(...S)).multiply(new THREE.Matrix4().makeTranslation(-A.x,-A.y,-A.z));
     const local=g.obj.parent.matrixWorld.clone().invert().multiply(g.M0.clone().multiply(T));
     local.decompose(g.obj.position,g.obj.quaternion,g.obj.scale);g.obj.updateMatrixWorld(true);dirty=true;
@@ -1095,7 +1141,7 @@ function download(data,name,mime){return guardarArchivos([{blob:aBlob(data,mime)
 const SIMP_DESDE=Infinity,SIMP_TOLERANCIA=.0005,SIMP_MINIMO=80000;
 let trabajadorSimp=null,simpId=0;
 function simplificarGeometria(geo,objetivo,alAvanzar){
- trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261130b',import.meta.url),{type:'module'});
+ trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261204b',import.meta.url),{type:'module'});
  const id=++simpId,pos=geo.attributes.position,col=geo.attributes.color;
  const P=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){P[3*i]=pos.getX(i);P[3*i+1]=pos.getY(i);P[3*i+2]=pos.getZ(i)}
  let C=null;if(col){C=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){C[3*i]=col.getX(i);C[3*i+1]=col.getY(i);C[3*i+2]=col.getZ(i)}}
@@ -1214,7 +1260,7 @@ function loadPebbleExample(){
 $('demoMushroomBtn').onclick=loadMushroomExample;
 function loadColorExample(f,nombre,titulo,msg){const h=f(),{mesh}=meshFromSoup(h.pos,h.col,h.palette,nombre);const grp=new THREE.Group();grp.add(mesh);prepare(grp,titulo);selected=mesh;updateList();status(msg);}
 $('demoSnowmanBtn').onclick=()=>loadColorExample(sampleSnowman,'Muñeco de nieve','Ejemplo: muñeco de nieve','Muñeco de nieve con 4 colores (cuerpo, sombrero con ojos y botones, bufanda y nariz). Prueba la Separación inteligente: la bufanda rodea el cuello.');
-$('demoCactusBtn').onclick=()=>loadColorExample(sampleCactus,'Cactus','Ejemplo: cactus en maceta','Cactus en maceta con 5 colores (cactus, maceta, tierra, flor y centro). Prueba el Bisturí curvo en un brazo o los encastres entre cactus y maceta.');
+$('demoCactusBtn').onclick=()=>loadColorExample(sampleCactus,'Cactus','Ejemplo: cactus en maceta','Cactus en maceta con 5 colores (cactus, maceta, tierra, flor y centro). Prueba el Bisturí curvo en un brazo o los encajes entre cactus y maceta.');
 $('demoRocketBtn').onclick=()=>loadColorExample(sampleRocket,'Cohete','Ejemplo: cohete','Cohete con 5 colores (cuerpo, punta y aletas, ventanilla, tobera y llama). Prueba la Separación inteligente o la cuña en modo cilindro sobre la ventanilla.');$('demoPebbleBtn').onclick=loadPebbleExample;
 $('scaleBtn').onclick=()=>{if(!modelLoaded)return status('Primero carga un modelo.');const enCm=unidadMedida()==='cm',h0=Number($('height').value),h=enCm?h0:h0/10;if(!Number.isFinite(h)||h<=0)return status(`Introduce una altura válida en ${enCm?'centímetros':'milímetros'}.`);const box=new THREE.Box3().setFromObject(root),size=box.getSize(new THREE.Vector3());if(size.y<=0)return status('El modelo no tiene altura válida.');save();root.scale.multiplyScalar(h*10/size.y);fit();updateStats();status(`Altura ajustada proporcionalmente a ${h0} ${enCm?'cm':'mm'} (asumiendo unidades del modelo en mm).`)};
 document.querySelectorAll('.mode').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;document.querySelectorAll('.mode').forEach(x=>x.classList.toggle('active',x===b));updateStats();status('Modo '+mode+': las operaciones de segmentación se añadirán en próximas versiones.')});
@@ -1450,7 +1496,7 @@ $('cutPlaneBtn').onclick=async()=>{
   status(`Corte ${axis} efectuado: dos mallas separadas. `+(result.warning||`Revisa que sus superficies sean válidas en el laminador.`));
 };
 
-// Encastres experimentales: distribución lineal en plano y operaciones CSG reales.
+// Encajes experimentales: distribución lineal en plano y operaciones CSG reales.
 // La zona segura es una estimación conservadora del algoritmo de corte, no una prueba manifold.
 const pegMarkers=new THREE.Group();scene.add(pegMarkers);
 let pegTouchActive=false, pegDrag=null, pegCustomOffsets=null, pegAutoInfo=null, pegFastPreview=false;
@@ -1492,6 +1538,7 @@ function syncConnectorShape(){
   if(dv&&$('rectWidth').value==='5'&&$('rectHeight').value==='4'){$('rectWidth').value='8';$('rectHeight').value='10';$('dovetailTaper').value='1.5';}
   lw.firstChild.textContent=dv?'Ancho máximo del riel (mm)':'Ancho rectangular (mm)';lh.firstChild.textContent=dv?'Largo del riel (mm)':'Alto rectangular (mm)';
   $('pegCount').closest('label').firstChild.textContent='Cantidad';
+  {const r=$('pegShape').value==='rosca';$('pegCount').closest('label').hidden=r;const ts=$('pegSize')?.closest('label');if(ts)ts.hidden=r;if($('pegAvanzado'))$('pegAvanzado').hidden=r}
   pegCustomOffsets=null;pegAutoInfo=null;disablePegTouch();clearPegMarkers();
   $('pegPreviewInfo').textContent='Elige Ver ubicación de pasadores para revisar la geometría.';
 }
@@ -1499,7 +1546,8 @@ $('pegShape').addEventListener('change',syncConnectorShape);
 ['rectWidth','rectHeight','dovetailTaper'].forEach(id=>$(id).addEventListener('input',()=>{pegCustomOffsets=null;pegAutoInfo=null;disablePegTouch();clearPegMarkers();}));
 function pegConfig(){
   const shape=$('pegShape').value;
-  if(!['circular','rectangular','dovetail','alignment'].includes(shape))throw Error('Tipo de encastre no válido.');
+  if(shape==='rosca')return {shape};
+  if(!['circular','rectangular','dovetail','alignment'].includes(shape))throw Error('Tipo de encaje no válido.');
   const width=Number($('rectWidth').value),height=Number($('rectHeight').value);
   if(['rectangular','dovetail'].includes(shape)&&(!Number.isFinite(width)||!Number.isFinite(height)||width<.5||height<.5||width>40||height>40))throw Error('Ancho y alto rectangulares deben estar entre 0.5 y 40 mm.');
   const diameter=shape==='dovetail'?Math.hypot(width+0.5,2*height+0.5):shape==='rectangular'?Math.hypot(width,height):Number($('pegDiameter').value),depth=Number($('pegDepth').value),clearance=Number($('pegClearance').value);
@@ -1524,7 +1572,7 @@ function pegPositions(info,c){
     // Reparto por defecto: en fila (2), triángulo (3) o cuadrado (4), centrado en el punto elegido.
     const auto=c.count===3?(()=>{const r=c.spacing/Math.sqrt(3),a=Math.PI/2+i*2*Math.PI/3;return [c.u+r*Math.cos(a),c.v+r*Math.sin(a)]})():c.count===4?[c.u+(i%2?.5:-.5)*c.spacing,c.v+(i<2?-.5:.5)*c.spacing]:[c.u+(i-(c.count-1)/2)*c.spacing,c.v];
     const [du,dv]=list?list[i]:auto;
-    if(!v2f&&Math.hypot(du,dv)+c.diameter/2+c.clearance>info.maxRadius*.8)throw Error(c.shape==='dovetail'?'La cola de milano no cabe en la cara del corte: necesita el doble del largo del riel (canal y entrada). Acorta el riel o corta por una zona más ancha.':'Algún encastre queda fuera de la cara del corte. Reduce separación, tamaño o desplazamiento.');
+    if(!v2f&&Math.hypot(du,dv)+c.diameter/2+c.clearance>info.maxRadius*.8)throw Error(c.shape==='dovetail'?'La cola de milano no cabe en la cara del corte: necesita el doble del largo del riel (canal y entrada). Acorta el riel o corta por una zona más ancha.':'Algún encaje queda fuera de la cara del corte. Reduce separación, tamaño o desplazamiento.');
     offsets.push([du,dv]);
     centers.push(point.clone().addScaledVector(tangent,du).addScaledVector(bitangent,dv));
   }
@@ -1534,7 +1582,7 @@ function pegPositions(info,c){
   return {normal,centers,offsets};
 }
 // ---- Pasadores redondos con el motor de la primera versión (v2f) ----
-// Busca la tapa común de las dos mitades, pone el encastre en el punto con más material
+// Busca la tapa común de las dos mitades, pone el encaje en el punto con más material
 // alrededor, el agujero en la mitad más gruesa y ajusta la profundidad al grosor real.
 // Solo rehace la tapa del corte: no exige que el resto de la malla esté perfecta.
 function usesV2f(c){return c.shape==='circular'||c.shape==='alignment'}
@@ -1565,7 +1613,7 @@ function runV2f(pair,c,{soloUbicar=false,evitar=null}={}){
   const r=encastresEnCorte(pieces,J,{plano:{punto:frame.point.toArray(),normal:frame.normal.toArray()},centros,soloUbicar,separacion:0,evitar});
   if(!r.ubicaciones.length){
     if(evitar&&(evitar[0].length||evitar[1].length))r.motivo='tapa-defectuosa';
-    const why=r.motivo==='sin-tapa'?'No encuentro la tapa plana común de las dos mitades. Junta las mitades (Deshacer) o vuelve a cortar.':r.motivo==='tapa-defectuosa'?'La cara del corte tiene defectos (grietas o cáscaras superpuestas) justo donde cabría el encastre. Mueve el plano de corte unos milímetros y vuelve a intentarlo.':r.motivo==='poco-grosor'?`La pieza es demasiado delgada en la zona del corte para un encastre de ${J.profundidad.toFixed(1)} mm con pared de ${minWall} mm: baja la profundidad o la pared.`:`No cabe un encastre de Ø${c.diameter} mm con pared de ${minWall} mm en la cara del corte: baja el diámetro o la pared.`;
+    const why=r.motivo==='sin-tapa'?'No encuentro la tapa plana común de las dos mitades. Junta las mitades (Deshacer) o vuelve a cortar.':r.motivo==='tapa-defectuosa'?'La cara del corte tiene defectos (grietas o cáscaras superpuestas) justo donde cabría el encaje. Mueve el plano de corte unos milímetros y vuelve a intentarlo.':r.motivo==='poco-grosor'?`La pieza es demasiado delgada en la zona del corte para un encaje de ${J.profundidad.toFixed(1)} mm con pared de ${minWall} mm: baja la profundidad o la pared.`:`No cabe un encaje de Ø${c.diameter} mm con pared de ${minWall} mm en la cara del corte: baja el diámetro o la pared.`;
     const z=diagEncastre.zonas;throw Error(why+(z?` [zonas sanas: ${z[0]}/${z[1]} y ${z[2]}/${z[3]}]`:''));
   }
   return {r,M,pieces,J,m,mate};
@@ -1574,7 +1622,7 @@ function selectedCutPair(){
   const valido=x=>meshes.includes(x)&&x.visible!==false&&!x.userData.bisturiAlignmentPin;
   const pareja=x=>{const i=x?.userData?.bisturiCut;if(!i)return null;const o=meshes.find(q=>q.uuid===i.mate);return o&&o.userData?.bisturiCut?.mate===x.uuid?o:null};
   let m=valido(selected)?selected:null;
-  // 1) Unión de un corte recto (plano o Bisturí) que aún no tiene encastre.
+  // 1) Unión de un corte recto (plano o Bisturí) que aún no tiene encaje.
   if(m){const o=pareja(m);if(o&&!encastreEntre(m,o))return {m,mate:o,info:m.userData.bisturiCut}}
   else{
     const libres=meshes.filter(x=>valido(x)&&pareja(x)&&!encastreEntre(x,pareja(x)));
@@ -1582,10 +1630,10 @@ function selectedCutPair(){
   }
   // 2) Cualquier otra unión entre dos piezas que comparten la cara del corte.
   const uniones=buscarUniones(m?[m]:meshes.filter(valido)).filter(u=>!encastreEntre(u.a,u.b));
-  if(!uniones.length)throw Error(m?`«${m.name}» no comparte una cara de corte libre con otra pieza (o ya tiene encastre en todas).`:'No hay piezas cortadas que compartan una cara de corte. Corta la figura primero.');
+  if(!uniones.length)throw Error(m?`«${m.name}» no comparte una cara de corte libre con otra pieza (o ya tiene encaje en todas).`:'No hay piezas cortadas que compartan una cara de corte. Corta la figura primero.');
   const u=uniones[0];
   if(u.plana){
-    // Cara plana: se usa el motor de encastres de siempre (todos los tipos).
+    // Cara plana: se usa el motor de encajes de siempre (todos los tipos).
     const P=u.a,N=u.b;
     P.userData.bisturiCut={...u.info,mate:N.uuid,side:'positive'};N.userData.bisturiCut={...u.info,mate:P.uuid,side:'negative'};
     if(selected!==P){selected=P;updateList()}
@@ -1713,12 +1761,12 @@ $('pegPreviewBtn').onclick=()=>{
       const handle=new THREE.Mesh(new THREE.SphereGeometry(Math.max(Math.min(c.diameter*.18,2),.8),16,12),new THREE.MeshBasicMaterial({color:0xffcb37,depthTest:false,transparent:true,opacity:.95}));
       handle.position.copy(center).addScaledVector(normal,.1);handle.userData.pegIndex=index;handle.userData.pegHandle=true;handle.renderOrder=32;pegMarkers.add(handle);
     });
-    $('pegPreviewInfo').textContent=(usesV2f(c)?`${centers.length} encastre(s) en el punto con más material alrededor (como en la primera versión). Ámbar: ${c.shape==='alignment'?'el pasador suelto, entra en las dos mitades':'el pin, entra en la mitad más gruesa'}; celeste: borde del agujero.${note} Puedes moverlos con «Mover pasadores con el dedo».`:'')||(c.shape==='dovetail'?`Vista previa: en ámbar el riel, en celeste el canal con su entrada. Para mover, activa «Mover pasadores con el dedo» y arrastra el punto amarillo.`:`Vista previa de ${centers.length} encastre(s): en ámbar lo que sobresale, en celeste el borde del alojamiento. Para moverlos, activa «Mover pasadores con el dedo» y arrastra los puntos amarillos.`);
+    $('pegPreviewInfo').textContent=(usesV2f(c)?`${centers.length} encaje(s) en el punto con más material alrededor (como en la primera versión). Ámbar: ${c.shape==='alignment'?'el pasador suelto, entra en las dos mitades':'el pin, entra en la mitad más gruesa'}; celeste: borde del agujero.${note} Puedes moverlos con «Mover pasadores con el dedo».`:'')||(c.shape==='dovetail'?`Vista previa: en ámbar el riel, en celeste el canal con su entrada. Para mover, activa «Mover pasadores con el dedo» y arrastra el punto amarillo.`:`Vista previa de ${centers.length} encaje(s): en ámbar lo que sobresale, en celeste el borde del alojamiento. Para moverlos, activa «Mover pasadores con el dedo» y arrastra los puntos amarillos.`);
     status('Ubicación de pasadores visible. Confirma con Agregar pasador y alojamiento.');
   }catch(e){$('pegPreviewInfo').textContent=e.message;status(e.message)}
 };
 $('pegTouchBtn').onclick=()=>{
-  if(pegTouchActive){disablePegTouch();status('Ubicación táctil finalizada. Puedes aplicar los encastres.');return;}
+  if(pegTouchActive){disablePegTouch();status('Ubicación táctil finalizada. Puedes aplicar los encajes.');return;}
   if(touchPlaneActive){status('Desactiva primero el ajuste táctil del plano de corte.');return;}
   if(['Pincel','Varita','Magnético'].includes(tool)){setTool('Seleccionar');}
   if(bedMode||explode||xray){status('Regresa a la vista ensamblada sin Rayos X para mover pasadores.');return;}
@@ -1764,7 +1812,7 @@ function finishPegDrag(e){
   const previous=pegDrag.previous;pegDrag=null;orbit.enabled=true;
   try{renderer.domElement.releasePointerCapture(e.pointerId)}catch(_){}
   if(e.type==='pointercancel'){pegCustomOffsets=previous.map(pair=>[...pair]);$('pegPreviewBtn').click();status('Movimiento de pasador cancelado; se restauró su posición anterior.')}
-  else{$('pegPreviewBtn').click();status('Posición táctil registrada. Comprueba la vista previa antes de aplicar los encastres.');}
+  else{$('pegPreviewBtn').click();status('Posición táctil registrada. Comprueba la vista previa antes de aplicar los encajes.');}
   e.stopImmediatePropagation();e.preventDefault();
 }
 renderer.domElement.addEventListener('pointerup',finishPegDrag,true);
@@ -1772,7 +1820,7 @@ renderer.domElement.addEventListener('pointercancel',finishPegDrag,true);
 const pegFields=['pegCount','pegSpacing','pegOffsetU','pegOffsetV','pegDiameter','pegDepth','pegClearance','pegMinWall'];
 for(const field of pegFields)$(field).addEventListener('input',()=>{pegCustomOffsets=null;pegAutoInfo=null;disablePegTouch();clearPegMarkers();$('pegPreviewInfo').textContent='La ubicación ha cambiado. Vuelve a pulsar Ver ubicación de pasadores.'});
 
-// ---- Encastres exactos (sin booleanas): utilidades compartidas ----
+// ---- Encajes exactos (sin booleanas): utilidades compartidas ----
 function connectorFootprint(center,normal,c,grow){
   const q=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),normal),pts=[];
   let local;
@@ -1806,7 +1854,7 @@ function exactToGeometry(result,mesh,materials){
   g.setAttribute('position',new THREE.Float32BufferAttribute(out,3));g.computeVertexNormals();g.computeBoundingBox();return g;
 }
 
-// Formas de los encastres para una mitad concreta, con su posición actual.
+// Formas de los encajes para una mitad concreta, con su posición actual.
 // src: la mitad en cuyo marco se calcularon los centros; half: la mitad a la que se aplican.
 function connectorShapesFor(info,src,half,centersWorld,c,role){
   src.updateWorldMatrix(true,false);half.updateWorldMatrix(true,false);
@@ -1822,23 +1870,23 @@ function connectorShapesFor(info,src,half,centersWorld,c,role){
   });
   return {plane:{point:axes.point.toArray(),normal:axes.normal.toArray()},normal:axes.normal,shapes,centers};
 }
-// «Quitar encastre»: cada pieza recuerda su geometría de antes del primer encastre, con qué
+// «Quitar encaje»: cada pieza recuerda su geometría de antes del primer encaje, con qué
 // pieza se unió y qué pasadores sueltos se crearon. Sirve aunque se hayan hecho otras cosas después.
 const antesEncastre=new WeakMap();
 function heredarEncastre(old,nueva){const e=antesEncastre.get(old);antesEncastre.set(nueva,{geo:e?e.geo:old.geometry,enlaces:e?[...e.enlaces]:[]})}
 function idPieza(m){return m.userData.idPieza||(m.userData.idPieza=THREE.MathUtils.generateUUID())}
 function enlazarEncastre(a,b,pines){antesEncastre.get(a)?.enlaces.push({mate:b,mateId:idPieza(b),pines});antesEncastre.get(b)?.enlaces.push({mate:a,mateId:idPieza(a),pines})}
-// ¿Ya hay encastre entre estas dos piezas? (una pieza puede tener encastres con varias vecinas)
+// ¿Ya hay encaje entre estas dos piezas? (una pieza puede tener encajes con varias vecinas)
 function encastreEntre(a,b){
   for(const [x,y] of [[a,b],[b,a]]){const e=antesEncastre.get(x);if(!e||!conEncastre(x))continue;const id=idPieza(y);if(e.enlaces.some(l=>l.mateId===id||l.mate===y))return true}
   return false;
 }
 function conEncastre(m){const e=antesEncastre.get(m);return e?m.geometry!==e.geo||e.enlaces.some(l=>l.pines.some(p=>meshes.includes(p))):!!m.userData.bisturiCut?.connectorMade}
 function quitarEncastre(){
-  if(bedMode||explode||xray)return status('Vuelve a la vista ensamblada y desactiva Rayos X para quitar encastres.');
-  if(!selected||!meshes.includes(selected))return status('No se pudo quitar: selecciona primero la pieza que tiene el encastre.');
+  if(bedMode||explode||xray)return status('Vuelve a la vista ensamblada y desactiva Rayos X para quitar encajes.');
+  if(!selected||!meshes.includes(selected))return status('No se pudo quitar: selecciona primero la pieza que tiene el encaje.');
   const e=antesEncastre.get(selected);
-  if(!e||!conEncastre(selected))return status(`No se pudo quitar: «${selected.name}» no tiene encastres.`);
+  if(!e||!conEncastre(selected))return status(`No se pudo quitar: «${selected.name}» no tiene encajes.`);
   save();(transform.detach(),gizmoTarget=null);
   const piezas=new Set([selected]),pines=new Set();
   for(const l of e.enlaces){if(meshes.includes(l.mate))piezas.add(l.mate);l.pines.forEach(p=>pines.add(p))}
@@ -1847,9 +1895,9 @@ function quitarEncastre(){
   for(const p of pines){const i=meshes.indexOf(p);if(i<0)continue;p.removeFromParent();meshes.splice(i,1);for(const b of beds){b.items=b.items.filter(id=>id!==p.uuid);delete b.placements[p.uuid]}quitados++}
   clearSurfaceOverlays();dirty=true;refreshBeds();updateList();updateStats();
   const nombres=[...piezas].map(m=>`«${m.name}»`).join(' y ');
-  status(`Encastre quitado de ${nombres}`+(quitados?` y se borraron ${quitados} pasador(es) suelto(s).`:'.')+' «Deshacer» lo devuelve.');
+  status(`Encaje quitado de ${nombres}`+(quitados?` y se borraron ${quitados} pasador(es) suelto(s).`:'.')+' «Deshacer» lo devuelve.');
 }
-// Separa una mitad a lo largo de la normal del corte para que se vean los encastres.
+// Separa una mitad a lo largo de la normal del corte para que se vean los encajes.
 function separateForReview(piece,normal,distance){
   const p=piece.getWorldPosition(new THREE.Vector3()).addScaledVector(normal,distance);
   piece.parent.updateWorldMatrix(true,false);piece.parent.worldToLocal(p);piece.position.copy(p);
@@ -1886,9 +1934,9 @@ function quitarAstillas(geo){
   return o;
 }
 // Alojamiento que atraviesa una parte superpuesta delgada: se le resta el prisma con CSG.
-// Las caras conservan su color (por grupos) y las paredes nuevas toman el del encastre. Si el resultado
+// Las caras conservan su color (por grupos) y las paredes nuevas toman el del encaje. Si el resultado
 // tiene defectos se repara como en la separación inteligente y, si hace falta, se prueba con el prisma
-// un pelo girado o agrandado; si ninguno sale limpio, devuelve null y el encastre se cancela.
+// un pelo girado o agrandado; si ninguno sale limpio, devuelve null y el encaje se cancela.
 async function restarAlojamiento(cuerpo,prismas,fuentePrisma,mats){
   const csg=await loadCSG(),ev=new csg.Evaluator();ev.attributes=['position'];ev.useGroups=true;
   const matDe=f=>f>=0&&f<mats.length?mats[f]:0,rep=new Map(),objs=new Map();
@@ -1937,16 +1985,16 @@ async function restarAlojamiento(cuerpo,prismas,fuentePrisma,mats){
 async function aplicarEncastreUna(){
   if(bedMode||explode||xray)return status('Vuelve a la vista ensamblada del modelo y desactiva Rayos X.');
   let pair,c,positionInfo;
-  try{pair=selectedCutPair();c=pegConfig();if(pair.curva)return encastreCurvo(pair,c);if(!usesV2f(c))positionInfo=pegPositions(pair.info,c)}catch(e){return status(e.message)}
+  try{pair=selectedCutPair();c=pegConfig();if(c.shape==='rosca')return encajeRosca(pair);if(pair.curva)return encastreCurvo(pair,c);if(!usesV2f(c))positionInfo=pegPositions(pair.info,c)}catch(e){return status(e.message)}
   if(usesV2f(c))return applyV2fConnectors(pair,c);
   if(c.shape==='alignment')return applyLooseAlignmentPins(pair,c,positionInfo);
   const {m,mate,info}=pair,positive=info.side==='positive'?m:mate,negative=info.side==='negative'?m:mate;
-  try{verifyOperationInput(positive.geometry,'Pieza para pasador');verifyOperationInput(negative.geometry,'Pieza para alojamiento')}catch(e){return status(e.message+' Los encastres rectangulares y la cola de milano necesitan una malla sin defectos; el pin redondo y los pasadores sueltos sí funcionan con esta pieza.')}
+  try{verifyOperationInput(positive.geometry,'Pieza para pasador');verifyOperationInput(negative.geometry,'Pieza para alojamiento')}catch(e){return status(e.message+' Los encajes rectangulares y la cola de milano necesitan una malla sin defectos; el pin redondo y los pasadores sueltos sí funcionan con esta pieza.')}
   const {normal,centers}=positionInfo;
   const minWall=Number($('pegMinWall').value);
   if(!Number.isFinite(minWall)||minWall<0.6||minWall>10)return status('El espesor mínimo debe estar entre 0.6 y 10 mm.');
   let pegGeo=null,socketGeo=null,sepNormal=null;
-  status('Calculando encastres…');await new Promise(r=>requestAnimationFrame(()=>setTimeout(r,20)));
+  status('Calculando encajes…');await new Promise(r=>requestAnimationFrame(()=>setTimeout(r,20)));
   try{
     // Pasador / riel: sale de la cara del corte de la mitad positiva hacia la negativa.
     const M=connectorShapesFor(info,m,positive,centers,c,'male'),F=connectorShapesFor(info,m,negative,centers,c,'female');
@@ -1958,7 +2006,7 @@ async function aplicarEncastreUna(){
     socketGeo=exactToGeometry(female,negative,faceMaterials(negative.geometry));
     requireClosedResult(pegGeo,'Pieza con pasador');requireClosedResult(socketGeo,'Pieza con alojamiento');
     pegGeo.userData={connectorExact:{added:male.cambioVolumen,removed:-female.cambioVolumen}};
-  }catch(e){pegGeo?.dispose();socketGeo?.dispose();console.error(e);clearPegMarkers();return status('Encastres cancelados: '+e.message+' (se quitó la vista previa; corrige y vuelve a pulsar «Ver ubicación de pasadores»).')}
+  }catch(e){pegGeo?.dispose();socketGeo?.dispose();console.error(e);clearPegMarkers();return status('Encajes cancelados: '+e.message+' (se quitó la vista previa; corrige y vuelve a pulsar «Ver ubicación de pasadores»).')}
   save();disablePegTouch();pegCustomOffsets=null;pegAutoInfo=null;clearPegMarkers();(transform.detach(),gizmoTarget=null);
   const replace=(old,geometry)=>{
     const replacement=new THREE.Mesh(geometry,Array.isArray(old.material)?old.material.map(x=>x.clone()):old.material.clone());replacement.name=old.name;
@@ -1979,7 +2027,7 @@ async function aplicarEncastreUna(){
   if(c.shape==='dovetail'){
     status(`${centers.length} cola(s) de milano deslizante(s): riel de ${c.height.toFixed(1)} mm de largo, ${(c.width-2*c.taper).toFixed(1)} → ${c.width.toFixed(1)} mm de ancho y ${c.depth.toFixed(1)} mm de alto; canal con ${c.clearance.toFixed(2)} mm de holgura y entrada. Monta apoyando el riel en la entrada y deslizándolo hasta el tope.`+sep);
   }else if(c.shape==='rectangular'){
-    status(`${centers.length} encastre(s) rectangular(es): ${c.width.toFixed(2)} × ${c.height.toFixed(2)} mm; alojamiento ${(c.width+2*c.clearance).toFixed(2)} × ${(c.height+2*c.clearance).toFixed(2)} mm; profundidad ${c.depth.toFixed(2)} mm.`+sep);
+    status(`${centers.length} encaje(s) rectangular(es): ${c.width.toFixed(2)} × ${c.height.toFixed(2)} mm; alojamiento ${(c.width+2*c.clearance).toFixed(2)} × ${(c.height+2*c.clearance).toFixed(2)} mm; profundidad ${c.depth.toFixed(2)} mm.`+sep);
   }else{
     const dims=inspectConnectorSpec(c);
     status(`${centers.length} pasador(es): Ø${dims.pegDiameter.toFixed(2)} mm; alojamiento Ø${dims.socketDiameter.toFixed(2)} mm; holgura radial ${c.clearance.toFixed(2)} mm.`+sep);
@@ -2000,12 +2048,13 @@ function tamanosEncastre(info){
   const tope=Math.max(2,(info?.maxRadius||10)*0.85),lista=[10,8,6,5,4,3,2.5,2].filter(t=>t<=tope);
   return lista.length?lista:[2];
 }
-// Devuelve true si el encastre quedó puesto.
+// Devuelve true si el encaje quedó puesto.
 async function agregarEncastre(){
-  let pair;try{pair=selectedCutPair()}catch(e){status('No se pudo agregar el encastre: '+e.message);return false}
+  let pair;try{pair=selectedCutPair()}catch(e){status('No se pudo agregar el encaje: '+e.message);return false}
   const hecho=()=>!meshes.includes(pair.m)||conEncastre(pair.m);
+  if($('pegShape').value==='rosca'){await encajeRosca(pair);return hecho()}
   const simple=$('pegAvanzado')?!$('pegAvanzado').open:false;
-  if(!simple){await aplicarEncastreUna();const t=$('status').textContent;if(!hecho()&&!/^No se pudo/.test(t))status('No se pudo agregar el encastre: '+t);return hecho()}
+  if(!simple){await aplicarEncastreUna();const t=$('status').textContent;if(!hecho()&&!/^No se pudo/.test(t))status('No se pudo agregar el encaje: '+t);return hecho()}
   const tams=tamanosEncastre(pair.info||pair.curva?.info);let ultimo='';
   for(const t of tams){
     fijarTamanoEncastre(t);
@@ -2014,32 +2063,32 @@ async function agregarEncastre(){
     ultimo=$('status').textContent;
     if(!/no cabe|no caben|delgad|solapan|próxim|fuera|demasiado|pared|espacio|grande/i.test(ultimo))break;
   }
-  ultimo=ultimo.replace(/^No se pudo agregar el encastre:\s*/,'');
-  status('No se pudo agregar el encastre: '+(tams.length>1&&/no cabe|delgad|pared|espacio/i.test(ultimo)?'la cara del corte es demasiado pequeña o delgada para este tipo. Prueba «Cilindro» o corta por una zona más ancha.':ultimo));
+  ultimo=ultimo.replace(/^No se pudo agregar el encaje:\s*/,'');
+  status('No se pudo agregar el encaje: '+(tams.length>1&&/no cabe|delgad|pared|espacio/i.test(ultimo)?'la cara del corte es demasiado pequeña o delgada para este tipo. Prueba «Cilindro» o corta por una zona más ancha.':ultimo));
   return false;
 }
-// «Demostración» en Encastres: calcula el encastre sin aplicarlo y muestra las piezas separadas
-// con el pasador y el alojamiento. «Agregar encastre» deja exactamente lo que se ve.
+// «Demostración» en Encajes: calcula el encaje sin aplicarlo y muestra las piezas separadas
+// con el pasador y el alojamiento. «Agregar encaje» deja exactamente lo que se ve.
 let vistaEnc=null;
 function vistaDeEncastre(){
   if(vistaEnc)return vistaEnc;
-  // Solo se separan las dos piezas del encastre; el resto del modelo se queda quieto.
+  // Solo se separan las dos piezas del encaje; el resto del modelo se queda quieto.
   const base=vistaPorCorte(()=>agregarEncastre(),deltasEncastre);
-  vistaEnc={...base,texto:'Vista previa del encastre: mueve el deslizador para ver las piezas separadas. «Agregar encastre» lo pone y las piezas quedan en su sitio.',
+  vistaEnc={...base,texto:'Vista previa del encaje: mueve el deslizador para ver las piezas separadas. «Agregar encaje» lo pone y las piezas quedan en su sitio.',
     async iniciar(){clearPegMarkers();return base.iniciar()},
     terminar(conservar){const r=base.terminar(conservar);if(!conservar&&encastresAbierto)setTimeout(()=>{if(!vistaActiva&&!calculandoVista)vistaEncastreAuto()},0);return r}};
   return vistaEnc;
 }
 let encastresAbierto=false;
 $('pegApplyBtn').onclick=async()=>{
-  if(vistaEnc&&vistaActiva===vistaEnc){cerrarVista(true);status('Encastre agregado; las piezas quedan en su sitio.');return}
-  if(calculandoVista&&vistaHerr===vistaEnc){await calculandoVista;if(vistaActiva===vistaEnc){cerrarVista(true);status('Encastre agregado; las piezas quedan en su sitio.');return}}
+  if(vistaEnc&&vistaActiva===vistaEnc){cerrarVista(true);status('Encaje agregado; las piezas quedan en su sitio.');return}
+  if(calculandoVista&&vistaHerr===vistaEnc){await calculandoVista;if(vistaActiva===vistaEnc){cerrarVista(true);status('Encaje agregado; las piezas quedan en su sitio.');return}}
   await agregarEncastre();
 };
 // Vista de la ubicación al abrir el panel (sin mensajes si todavía no hay corte).
 function vistaEncastreAuto(){
   if($('pegSize'))$('pegSize').placeholder='Auto';
-  try{const pair=selectedCutPair();if(pair.curva){clearPegMarkers();return}if($('pegAvanzado')&&!$('pegAvanzado').open)fijarTamanoEncastre(tamanosEncastre(pair.info)[0]);
+  try{const pair=selectedCutPair();if(pair.curva||$('pegShape').value==='rosca'){clearPegMarkers();return}if($('pegAvanzado')&&!$('pegAvanzado').open)fijarTamanoEncastre(tamanosEncastre(pair.info)[0]);
     // En modelos muy grandes la vista de ubicación tarda: no se calcula sola.
     const tris=x=>(x.geometry.index?x.geometry.index.count:x.geometry.attributes.position.count)/3;
     if(tris(pair.m)+tris(pair.mate)<=300000)$('pegPreviewBtn').click();else clearPegMarkers()}catch(e){clearPegMarkers()}
@@ -2060,14 +2109,14 @@ window.addEventListener('cajon-cerrado',e=>{if(e.detail==='encastres')salirEncas
   if(vistaEnc&&vistaHerr===vistaEnc&&demoActiva){setTimeout(()=>rehacerVista(),0);return}
   if($('pegAvanzado')&&!$('pegAvanzado').open)setTimeout(vistaEncastreAuto,0)}));
 
-// Encastres redondos como en la primera versión: pin pegado (macho-hembra) o pasadores sueltos.
-// La comprobación es relativa: el encastre no puede abrir bordes nuevos en la malla, pero no
+// Encajes redondos como en la primera versión: pin pegado (macho-hembra) o pasadores sueltos.
+// La comprobación es relativa: el encaje no puede abrir bordes nuevos en la malla, pero no
 // rechaza piezas que ya traían pequeños defectos de origen (como hacía la primera versión).
 // Cuenta bordes abiertos de verdad (topología): las astillas finísimas cierran la malla igual
 // y no se cuentan como agujeros, porque el laminador las trata bien.
 function openEdgeCount(geometry){const q=analyzeMeshGeometry(geometry,{tolerance:1e-7,maxTriangles:4000000,degenerateEdges:true});return q.level==='unknown'?null:q.boundary+q.nonManifold}
 async function applyV2fConnectors(pair,c){
-  status(c.shape==='alignment'?'Calculando pasadores…':'Calculando encastres…');await new Promise(r=>requestAnimationFrame(()=>setTimeout(r,20)));
+  status(c.shape==='alignment'?'Calculando pasadores…':'Calculando encajes…');await new Promise(r=>requestAnimationFrame(()=>setTimeout(r,20)));
   let run,geos=[],pinGeos=[];
   try{
     // Si una zona de la tapa resultara defectuosa al rehacerla, se prueba otra zona sana.
@@ -2077,14 +2126,14 @@ async function applyV2fConnectors(pair,c){
       run=runV2f(pair,c,{evitar});
       const {r,M,m,mate}=run,inv=M.clone().invert();let malo=-1,extra=0;
       r.piezas.forEach((q,i)=>{const mesh=i?mate:m;geos.push(q.cambiada?geometryFromSoup(q.sopa,q.col,inv):null);
-        if(q.cambiada&&malo<0){const before=openEdgeCount(mesh.geometry),after=openEdgeCount(geos[i]);if(before!==null&&after!==null&&after>before){malo=i;extra=after-before;aviso=`el encastre abriría ${extra} borde(s) en «${mesh.name}».`}}});
+        if(q.cambiada&&malo<0){const before=openEdgeCount(mesh.geometry),after=openEdgeCount(geos[i]);if(before!==null&&after!==null&&after>before){malo=i;extra=after-before;aviso=`el encaje abriría ${extra} borde(s) en «${mesh.name}».`}}});
       if(malo<0)break;
-      if(intento>=4)throw Error(aviso+' La cara del corte tiene defectos en esa zona: mueve el plano de corte unos milímetros o mueve el encastre.');
+      if(intento>=4)throw Error(aviso+' La cara del corte tiene defectos en esa zona: mueve el plano de corte unos milímetros o mueve el encaje.');
       for(const u of r.ubicaciones)evitar[malo].push(u.islas[malo]);
     }
     root.updateWorldMatrix(true,false);const toRoot=root.matrixWorld.clone().invert();
     for(const pin of run.r.pasadores){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pin.sopa,3));g.applyMatrix4(toRoot);g.computeVertexNormals();pinGeos.push({g,largo:pin.largo,d:pin.d});}
-  }catch(e){geos.forEach(g=>g?.dispose());pinGeos.forEach(p=>p.g.dispose());console.error(e);clearPegMarkers();return status('Encastres cancelados: '+e.message+' (se quitó la vista previa).')}
+  }catch(e){geos.forEach(g=>g?.dispose());pinGeos.forEach(p=>p.g.dispose());console.error(e);clearPegMarkers();return status('Encajes cancelados: '+e.message+' (se quitó la vista previa).')}
   const {r,m,mate}=run;
   save();disablePegTouch();pegCustomOffsets=null;pegAutoInfo=null;clearPegMarkers();(transform.detach(),gizmoTarget=null);
   const replace=(old,geometry)=>{
@@ -2114,7 +2163,7 @@ async function applyV2fConnectors(pair,c){
   const moved=r.ubicaciones.filter(u=>u.movido>0.05).length,missing=c.count-r.ubicaciones.length;
   let t=c.shape==='alignment'
     ?`${r.ubicaciones.length} pasador(es) suelto(s) de Ø${c.diameter.toFixed(1)} mm (largo ${depths} mm) colocados en sus agujeros; agujeros de Ø${(c.diameter+2*c.clearance).toFixed(2)} mm en las dos mitades. Asígnalos a una cama para imprimirlos.`
-    :`${r.ubicaciones.length} encastre(s) macho-hembra: pin de Ø${c.diameter.toFixed(1)} mm y ${depths} mm de alto; el agujero (Ø${(c.diameter+2*c.clearance).toFixed(2)} mm) va en la mitad más gruesa.`;
+    :`${r.ubicaciones.length} encaje(s) macho-hembra: pin de Ø${c.diameter.toFixed(1)} mm y ${depths} mm de alto; el agujero (Ø${(c.diameter+2*c.clearance).toFixed(2)} mm) va en la mitad más gruesa.`;
   if(moved)t+=` ${moved} se movió al punto válido más cercano.`;
   if(missing>0)t+=` No cupieron ${missing} con esa medida y pared.`;
   status(t);
@@ -2185,14 +2234,14 @@ function limpiarCosturas(g,escala=1e4){
   lista.forEach((t,i)=>{for(let j=0;j<3;j++){sopa[9*i+3*j]=coord[3*t[j]];sopa[9*i+3*j+1]=coord[3*t[j]+1];sopa[9*i+3*j+2]=coord[3*t[j]+2]}col[i]=t[3]});
   return geometryFromSoup(sopa,col,new THREE.Matrix4());
 }
-// Encastre en una cara de corte curva (Separación inteligente, Bisturí magnético, Corte curvo…).
+// Encaje en una cara de corte curva (Separación inteligente, Bisturí magnético, Corte curvo…).
 // Se busca el punto de la cara con más material alrededor, el eje sigue la normal de la cara en ese
 // punto y los agujeros/pines se hacen con operaciones booleanas en las dos piezas.
 async function encastreCurvo(pair,c){
   if(bedMode||explode||xray)return status('Vuelve a la vista ensamblada del modelo y desactiva Rayos X.');
-  if(c.shape==='dovetail')return status('No se pudo agregar el encastre: la cola de milano necesita una cara de corte plana. Elige otro tipo.');
+  if(c.shape==='dovetail')return status('No se pudo agregar el encaje: la cola de milano necesita una cara de corte plana. Elige otro tipo.');
   const {a:m,b:mate,caras,datos:A}=pair.curva,P=A.p,T=A.tri,minWall=Number($('pegMinWall').value)||1.2;
-  status('Calculando encastres…');await new Promise(r=>requestAnimationFrame(()=>setTimeout(r,20)));
+  status('Calculando encajes…');await new Promise(r=>requestAnimationFrame(()=>setTimeout(r,20)));
   // Borde de la cara compartida.
   // (por posición: la malla puede no tener los vértices compartidos)
   const kv=v=>Math.round(P[3*v]*1000)+','+Math.round(P[3*v+1]*1000)+','+Math.round(P[3*v+2]*1000);
@@ -2205,7 +2254,7 @@ async function encastreCurvo(pair,c){
   cand.sort((x,y)=>y.d-x.d);
   const rad=(c.shape==='rectangular'?Math.hypot(Number($('rectWidth').value),Number($('rectHeight').value))/2:c.diameter/2)+c.clearance;
   const elegidos=[];for(const k of cand){if(k.d<rad+minWall)break;if(elegidos.every(e=>Math.hypot(e.q[0]-k.q[0],e.q[1]-k.q[1],e.q[2]-k.q[2])>=c.spacing))elegidos.push(k);if(elegidos.length>=c.count)break}
-  if(!elegidos.length)return status(`No se pudo agregar el encastre: no cabe uno de Ø${(2*rad).toFixed(1)} mm con pared de ${minWall} mm en la cara del corte.`);
+  if(!elegidos.length)return status(`No se pudo agregar el encaje: no cabe uno de Ø${(2*rad).toFixed(1)} mm con pared de ${minWall} mm en la cara del corte.`);
   // Normal local de la cara alrededor de cada punto (sale de «m» hacia «mate»).
   const normalEn=q=>{let nx=0,ny=0,nz=0;for(const f of caras){const z=cen(f);if(Math.hypot(z[0]-q[0],z[1]-q[1],z[2]-q[2])>rad*1.5)continue;const i=3*T[3*f],j=3*T[3*f+1],k=3*T[3*f+2];const ux=P[j]-P[i],uy=P[j+1]-P[i+1],uz=P[j+2]-P[i+2],vx=P[k]-P[i],vy=P[k+1]-P[i+1],vz=P[k+2]-P[i+2];nx+=uy*vz-uz*vy;ny+=uz*vx-ux*vz;nz+=ux*vy-uy*vx}return new THREE.Vector3(nx,ny,nz).normalize()};
   // Grosor de cada pieza a lo largo del eje (para no atravesarla).
@@ -2219,9 +2268,9 @@ async function encastreCurvo(pair,c){
     const hM=Math.min(c.shape==='alignment'?c.depth/2:c.depth,tM-minWall),hO=Math.min(c.shape==='alignment'?c.depth/2:c.depth,tO-minWall);
     piezas.push({o,n,hM,hO,tM,tO});
   }
-  // Las dos piezas deben tener cuerpo suficiente: no se ponen encastres en láminas finas (como una mancha).
+  // Las dos piezas deben tener cuerpo suficiente: no se ponen encajes en láminas finas (como una mancha).
   const ok=piezas.filter(x=>(c.shape==='alignment'?Math.min(x.hM,x.hO):Math.max(x.hM,x.hO))>=2&&Math.min(x.tM,x.tO)>=minWall+2);
-  if(!ok.length)return status(`No se pudo agregar el encastre: «${m.name}» o «${mate.name}» es demasiado delgada en la unión para llevar un encastre.`);
+  if(!ok.length)return status(`No se pudo agregar el encaje: «${m.name}» o «${mate.name}» es demasiado delgada en la unión para llevar un encaje.`);
   const csg=await loadCSG(),ev=new csg.Evaluator();ev.attributes=['position'];ev.useGroups=true;
   const prisma=(r,largo,o,n,inicio)=>{ // cilindro o caja a lo largo de n, desde o+n·inicio, con «largo» mm
     const g=c.shape==='rectangular'?new THREE.BoxGeometry(2*r*Number($('rectWidth').value)/Math.hypot(Number($('rectWidth').value),Number($('rectHeight').value)),largo,2*r*Number($('rectHeight').value)/Math.hypot(Number($('rectWidth').value),Number($('rectHeight').value))):new THREE.CylinderGeometry(r,r,largo,40,1);
@@ -2246,10 +2295,10 @@ async function encastreCurvo(pair,c){
         if(hembraEnM){bM=ev.evaluate(bM,hueco,csg.SUBTRACTION);bO=ev.evaluate(bO,macho,csg.ADDITION)}else{bO=ev.evaluate(bO,hueco,csg.SUBTRACTION);bM=ev.evaluate(bM,macho,csg.ADDITION)}
       }
     }
-  }catch(err){console.error(err);return status('No se pudo agregar el encastre: falló la operación en la malla ('+err.message+').')}
-  // Se cosen las grietas que deja la operación booleana, solo alrededor de los encastres.
+  }catch(err){console.error(err);return status('No se pudo agregar el encaje: falló la operación en la malla ('+err.message+').')}
+  // Se cosen las grietas que deja la operación booleana, solo alrededor de los encajes.
   const caja=new THREE.Box3();for(const x of ok)caja.expandByPoint(x.o.clone().addScaledVector(x.n,-x.hM-1)).expandByPoint(x.o.clone().addScaledVector(x.n,x.hO+1));caja.expandByScalar(rH+1);
-  status('Revisando la malla del encastre…');
+  status('Revisando la malla del encaje…');
   const malos=gg=>{const q=analyzeMeshGeometry(gg,{tolerance:1e-6,maxTriangles:4000000,degenerateEdges:true});return q.level==='unknown'?Infinity:q.boundary+q.nonManifold+q.winding};
   // Se prueban varias limpiezas y se queda la malla con menos defectos.
   for(const b of [bM,bO]){
@@ -2269,8 +2318,109 @@ async function encastreCurvo(pair,c){
   enlazarEncastre(m,mate,nuevos);
   clearSurfaceOverlays();dirty=true;refreshBeds();updateList();updateStats();
   setTimeout(()=>revisarPiezas([m,mate,...nuevos],'corte'),0);
-  const tipo=c.shape==='alignment'?`${nuevos.length} pasador(es) suelto(s) de Ø${(2*r0).toFixed(1)} mm`:c.shape==='rectangular'?`${ok.length} encastre(s) rectangular(es)`:`${ok.length} pin(es) de Ø${(2*r0).toFixed(1)} mm`;
-  status(`Encastre agregado en la cara curva entre «${m.name}» y «${mate.name}»: ${tipo}. «Deshacer» lo quita.`);
+  const tipo=c.shape==='alignment'?`${nuevos.length} pasador(es) suelto(s) de Ø${(2*r0).toFixed(1)} mm`:c.shape==='rectangular'?`${ok.length} encaje(s) rectangular(es)`:`${ok.length} pin(es) de Ø${(2*r0).toFixed(1)} mm`;
+  status(`Encaje agregado en la cara curva entre «${m.name}» y «${mate.name}»: ${tipo}. «Deshacer» lo quita.`);
+}
+// ---- Encaje rosca (objetos cilíndricos) ----
+// Una mitad lleva un tornillo que sale de la cara del corte y la otra el agujero roscado. Todo es
+// automático: diámetro según la sección, paso según el diámetro, largo según el grosor de las piezas
+// y holgura según la boquilla. Rosca a la derecha; el agujero va en la pieza más gruesa.
+// Las mallas se arman directamente (sin operación booleana): se quita la cara del corte, se pone un
+// anillo entre su borde y la boca de la rosca, y la superficie roscada. Así quedan cerradas.
+// Superficie roscada a lo largo de z (de z0 a z1), en mm. Perfil trapezoidal por paso: raíz 20 %,
+// flanco 30 %, cresta 20 %, flanco 30 %. «punta»: chaflán del tornillo en z1; «entrada»: chaflán
+// del agujero en z0; «cuello»: tramo liso (radio de raíz) hasta esa altura. Devuelve las filas de
+// puntos (la fila 0 es el borde en z0) y los triángulos (sin tapa en z0; con tapa en z1).
+function superficieRosca({rMax,rMin,paso,z0,z1,punta=0,entrada=0,cuello=null,nT=96}){
+  const dz=paso/14,filas=Math.max(2,Math.ceil((z1-z0)/dz)),h=rMax-rMin;
+  const perfil=u=>{u=((u%paso)+paso)%paso/paso;if(u<.2)return rMin;if(u<.5)return rMin+h*(u-.2)/.3;if(u<.7)return rMax;return rMax-h*(u-.7)/.3};
+  const pts=[];
+  for(let j=0;j<=filas;j++){const z=z0+(z1-z0)*j/filas;
+    for(let i=0;i<nT;i++){const t=2*Math.PI*i/nT;let r=perfil(z-paso*t/(2*Math.PI));
+      if(cuello!=null&&z<cuello)r=rMin;
+      if(punta>0&&z>z1-punta)r=Math.min(r,rMin+h*Math.max(0,(z1-z)/punta));
+      if(entrada>0&&z<z0+entrada)r=Math.max(r,rMax+(z0+entrada-z));
+      pts.push(new THREE.Vector3(r*Math.cos(t),r*Math.sin(t),z))}}
+  const V=(i,j)=>j*nT+(i%nT),tri=[];
+  for(let j=0;j<filas;j++)for(let i=0;i<nT;i++){const a=V(i,j),b=V(i+1,j),c=V(i+1,j+1),d=V(i,j+1);tri.push([a,b,c],[a,c,d])}
+  const c1=pts.length;pts.push(new THREE.Vector3(0,0,z1));
+  for(let i=0;i<nT;i++)tri.push([c1,V(i,filas),V(i+1,filas)]);
+  return {pts,tri,nT};
+}
+async function encajeRosca(pair){
+  if(bedMode||explode||xray)return status('Vuelve a la vista ensamblada del modelo y desactiva Rayos X.');
+  if(pair.curva)return status('No se pudo agregar el encaje rosca: la rosca necesita una cara de corte plana. Corta el objeto con el Corte por plano.');
+  const {m,mate}=pair;m.updateWorldMatrix(true,false);mate.updateWorldMatrix(true,false);
+  status('Calculando la rosca…');await new Promise(r=>requestAnimationFrame(()=>setTimeout(r,20)));
+  const fr=cutFrame(pair.info,m),N=fr.normal.clone(),O=fr.point.clone();
+  // Triángulos de cada pieza, en el mundo, separando los de la cara del corte.
+  const leer=mesh=>{const g=mesh.geometry,p=g.attributes.position,ix=g.index,n=(ix?ix.count:p.count)/3,W=mesh.matrixWorld,mi=new Int32Array(n);
+    for(const gr of g.groups)for(let f=gr.start/3;f<Math.min(n,(gr.start+gr.count)/3);f++)mi[f]=gr.materialIndex??0;
+    const sopa=new Float32Array(n*9),v=new THREE.Vector3();for(let f=0;f<n;f++)for(let k=0;k<3;k++){v.fromBufferAttribute(p,ix?ix.getX(3*f+k):3*f+k).applyMatrix4(W);sopa.set([v.x,v.y,v.z],9*f+3*k)}
+    const bb=new THREE.Box3().setFromObject(mesh),tol=Math.max(1e-4,bb.getSize(new THREE.Vector3()).length()*2e-6),cara=new Uint8Array(n),a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3();
+    for(let f=0;f<n;f++){a.fromArray(sopa,9*f);b.fromArray(sopa,9*f+3);c.fromArray(sopa,9*f+6);
+      if(Math.abs(N.dot(a.clone().sub(O)))>tol||Math.abs(N.dot(b.clone().sub(O)))>tol||Math.abs(N.dot(c.clone().sub(O)))>tol)continue;
+      const nn=b.clone().sub(a).cross(c.clone().sub(a));if(nn.lengthSq()>0&&Math.abs(nn.normalize().dot(N))<.99)continue;cara[f]=1}
+    return {sopa,mi,cara,n}};
+  const LM=leer(m),LO=leer(mate);
+  // Borde de la cara (un solo lazo, en orden) y su centro.
+  const lazoDe=L=>{const key=(x,y,z)=>x+','+y+','+z,cnt=new Map(),pos=new Map();
+    for(let f=0;f<L.n;f++)if(L.cara[f])for(let q=0;q<3;q++){const a=9*f+3*q,b=9*f+3*((q+1)%3),ka=key(L.sopa[a],L.sopa[a+1],L.sopa[a+2]),kb=key(L.sopa[b],L.sopa[b+1],L.sopa[b+2]);pos.set(ka,[L.sopa[a],L.sopa[a+1],L.sopa[a+2]]);pos.set(kb,[L.sopa[b],L.sopa[b+1],L.sopa[b+2]]);
+      const e=ka+'>'+kb,r=kb+'>'+ka;if(cnt.has(r))cnt.delete(r);else cnt.set(e,[ka,kb])}
+    const sig=new Map();for(const [ka,kb] of cnt.values()){if(sig.has(ka))return null;sig.set(ka,kb)}
+    if(!sig.size)return null;const ini=sig.keys().next().value,lazo=[];let v=ini;
+    do{lazo.push(pos.get(v));v=sig.get(v);if(v===undefined||lazo.length>sig.size)return null}while(v!==ini);
+    return lazo.length===sig.size?lazo.map(a=>new THREE.Vector3(...a)):null};
+  const lM=lazoDe(LM),lO=lazoDe(LO);
+  if(!lM||!lO)return status('No se pudo agregar el encaje rosca: la sección del corte tiene huecos o varias partes. La rosca es para cortes de una pieza redonda y maciza.');
+  const C=new THREE.Vector3();{let A=0;for(let i=0;i<lM.length;i++){const a=lM[i],b=lM[(i+1)%lM.length],cr=a.clone().sub(O).cross(b.clone().sub(O)).dot(N)/2;A+=cr;C.addScaledVector(O.clone().add(a).add(b),cr/3)}C.multiplyScalar(1/A)}
+  const plano=v=>{const d=v.clone().sub(C);return d.addScaledVector(N,-d.dot(N))};
+  let rIn=Infinity,rOut=0;
+  for(let i=0;i<lM.length;i++){const a=plano(lM[i]),b=plano(lM[(i+1)%lM.length]),ab=b.clone().sub(a),t=Math.max(0,Math.min(1,-a.dot(ab)/(ab.lengthSq()||1)));rIn=Math.min(rIn,a.clone().addScaledVector(ab,t).length());rOut=Math.max(rOut,a.length())}
+  if(rIn/rOut<.8)return status(`No se pudo agregar el encaje rosca: la sección del corte no es redonda (de Ø${(2*rIn).toFixed(1)} a Ø${(2*rOut).toFixed(1)} mm). La rosca es para objetos cilíndricos; usa otro tipo de encaje.`);
+  // Medidas automáticas.
+  const boq=Number($('nozzle')?.value)||.4,pared=Math.max(1.2,4*boq),holg=Math.max(.25,.75*boq);
+  const rMax=rIn-pared-holg;
+  if(rMax<3)return status(`No se pudo agregar el encaje rosca: la sección (Ø${(2*rIn).toFixed(1)} mm) es demasiado pequeña para una rosca imprimible con pared de ${pared.toFixed(1)} mm.`);
+  const D=2*rMax,paso=D<10?1.5:D<24?2:D<40?2.5:3,rMin=rMax-.45*paso;
+  // Grosor de cada pieza a lo largo del eje.
+  if(!bvhLib)bvhLib=await import('three-mesh-bvh').catch(()=>null);
+  const grosor=(mesh,dir)=>{const inv=mesh.matrixWorld.clone().invert(),o=C.clone().addScaledVector(dir,1e-3).applyMatrix4(inv),d=dir.clone().transformDirection(inv),b=crearBVH(mesh.geometry,{indirect:true});
+    const h=b.raycastFirst(new THREE.Ray(o,d),THREE.DoubleSide);if(!h)return 0;return new THREE.Vector3().copy(h.point).applyMatrix4(mesh.matrixWorld).distanceTo(C)};
+  const cm=new THREE.Box3().setFromObject(mate).getCenter(new THREE.Vector3());if(N.dot(cm.clone().sub(C))<0)N.negate(); // N: de m hacia mate
+  const tM=grosor(m,N.clone().negate()),tO=grosor(mate,N);
+  const hembraEnM=tM>=tO,hembra=hembraEnM?m:mate,macho=hembraEnM?mate:m,LH=hembraEnM?LM:LO,LMa=hembraEnM?LO:LM,lazoH=hembraEnM?lM:lO,lazoMa=hembraEnM?lO:lM;
+  const tH=hembraEnM?tM:tO,dir=hembraEnM?N.clone().negate():N.clone(); // del macho hacia dentro de la hembra
+  const L=Math.min(Math.max(D*.8,5*paso),30,tH-pared-.4);
+  if(L<3*paso)return status(`No se pudo agregar el encaje rosca: «${hembra.name}» es demasiado corta a lo largo del eje para alojar la rosca (hacen falta al menos ${(3*paso+pared+.4).toFixed(1)} mm).`);
+  const e1=new THREE.Vector3().crossVectors(dir,Math.abs(dir.y)<.9?new THREE.Vector3(0,1,0):new THREE.Vector3(1,0,0)).normalize(),e2=new THREE.Vector3().crossVectors(dir,e1);
+  const M=new THREE.Matrix4().makeBasis(e1,e2,dir).setPosition(C);
+  const entrada=Math.min(paso*.4,pared*.5);
+  const sM=superficieRosca({rMax,rMin,paso,z0:0,z1:L,punta:paso*.6,cuello:paso*.5});
+  const sH=superficieRosca({rMax:rMax+holg,rMin:rMin+holg,paso,z0:0,z1:L+.4,entrada});
+  for(const s2 of [sM,sH])for(const v of s2.pts)v.applyMatrix4(M);
+  // Pieza nueva: lo que no es la cara + anillo (borde de la cara → boca) + superficie de la rosca.
+  const armar=(Lx,lazo,sup,afuera,cavidad)=>{
+    const tris=[],col=[];let mc=0;{const cuenta=new Map();for(let f=0;f<Lx.n;f++)if(Lx.cara[f])cuenta.set(Lx.mi[f],(cuenta.get(Lx.mi[f])||0)+1);mc=[...cuenta].sort((a,b)=>b[1]-a[1])[0]?.[0]??0}
+    for(let f=0;f<Lx.n;f++)if(!Lx.cara[f]){tris.push(Lx.sopa.subarray(9*f,9*f+9));col.push(Lx.mi[f])}
+    const poner=(a,b,c)=>{const n=b.clone().sub(a).cross(c.clone().sub(a));if(n.lengthSq()===0)return;if(n.dot(afuera)<0){const t=b;b=c;c=t}tris.push([a.x,a.y,a.z,b.x,b.y,b.z,c.x,c.y,c.z]);col.push(mc)};
+    // anillo plano con earcut (borde exterior y la boca como agujero)
+    const boca=sup.pts.slice(0,sup.nT),todos=[...lazo,...boca],flat=[];for(const v of todos){const d=v.clone().sub(C);flat.push(d.dot(e1),d.dot(e2))}
+    const I=earcut(flat,[lazo.length]);for(let t=0;t<I.length;t+=3)poner(todos[I[t]],todos[I[t+1]],todos[I[t+2]]);
+    // superficie: hacia fuera del eje en el tornillo; hacia el eje en el agujero
+    for(const [a,b,c] of sup.tri){const A=sup.pts[a],B=sup.pts[b],Cc=sup.pts[c];if(cavidad)tris.push([A.x,A.y,A.z,Cc.x,Cc.y,Cc.z,B.x,B.y,B.z]);else tris.push([A.x,A.y,A.z,B.x,B.y,B.z,Cc.x,Cc.y,Cc.z]);col.push(mc)}
+    const sopa=new Float32Array(tris.length*9);tris.forEach((t,i)=>sopa.set(t,9*i));return {sopa,col:Int16Array.from(col)}};
+  let rH,rMa;
+  try{rMa=armar(LMa,lazoMa,sM,dir,false);rH=armar(LH,lazoH,sH,dir.clone().negate(),true)}
+  catch(err){console.error(err);return status('No se pudo agregar el encaje rosca: '+err.message)}
+  save();(transform.detach(),gizmoTarget=null);
+  for(const x of [m,mate])if(!antesEncastre.has(x))antesEncastre.set(x,{geo:x.geometry,enlaces:[]});
+  const poner=(mesh,r)=>{const g=geometryFromSoup(r.sopa,r.col,mesh.matrixWorld.clone().invert());mesh.geometry=g;surfaceSelections.delete(mesh.uuid)};
+  poner(macho,rMa);poner(hembra,rH);
+  enlazarEncastre(m,mate,[]);
+  clearSurfaceOverlays();dirty=true;refreshBeds();updateList();updateStats();
+  setTimeout(()=>revisarPiezas([m,mate],'corte'),0);
+  status(`Encaje rosca agregado: tornillo de Ø${D.toFixed(1)} mm, paso ${paso} mm y ${L.toFixed(1)} mm de largo en «${macho.name}»; agujero roscado en «${hembra.name}» (holgura ${holg.toFixed(2)} mm). Se enrosca hacia la derecha. «Deshacer» lo quita.`);
 }
 async function applyLooseAlignmentPins(pair,c,positionInfo){
   if(bedMode||explode||xray)return status('Regresa a la figura ensamblada para crear pasadores de alineación.');
@@ -3193,7 +3343,7 @@ async function cutWithPlanes(planes,targets){
         parent.add(obj);basePositions.set(obj.uuid,obj.position.clone());originalMaterials.set(obj.uuid,obj.material);return obj});
       meshes.splice(meshes.indexOf(out.positive),1,...nuevas);meshes.splice(meshes.indexOf(out.negative),1);
       if(cp)for(const q of nuevas)heredarCortes(cp,Mm,q);
-      // Con dos piezas, la unión queda registrada para poder ponerle encastres (como en un corte completo).
+      // Con dos piezas, la unión queda registrada para poder ponerle encajes (como en un corte completo).
       if(nuevas.length===2){
         const nA=n.toArray(),dC=out.result.planeOffset??d0,tol=Math.max(1e-4,Math.abs(dC)*1e-5);
         const datos=r.piezas.map(pz=>{const S=pz.sopa;let A=0,cx=0,cy=0,cz=0,lado=0;
@@ -3320,7 +3470,7 @@ async function cutFreeShape(target,cortadores,pull){
         // las caras del cortador se clasifican contra la parte COMPLETA (dentro: son la tapa del corte)
         let bvh=bvhComp.get(raizC);
         if(!bvh){const ixC=new Uint32Array(caras.length*3);caras.forEach((f,i)=>{ixC[3*i]=IX[3*f];ixC[3*i+1]=IX[3*f+1];ixC[3*i+2]=IX[3*f+2]});
-          const gC=new THREE.BufferGeometry();gC.setAttribute('position',gs.attributes.position);gC.setIndex(new THREE.BufferAttribute(ixC,1));bvh=new bvhLib.MeshBVH(gC,{indirect:true});bvhComp.set(raizC,bvh)}
+          const gC=new THREE.BufferGeometry();gC.setAttribute('position',gs.attributes.position);gC.setIndex(new THREE.BufferAttribute(ixC,1));bvh=crearBVH(gC,{indirect:true});bvhComp.set(raizC,bvh)}
         const ray=new THREE.Ray(),dirs=[new THREE.Vector3(.31,.82,.48).normalize(),new THREE.Vector3(-.67,.21,.71).normalize(),new THREE.Vector3(.52,-.63,-.57).normalize()];
         const dentroDe=t=>{const x=(t[0]+t[3]+t[6])/3,y=(t[1]+t[4]+t[7])/3,z=(t[2]+t[5]+t[8])/3;let n=0;for(const d of dirs){ray.origin.set(x,y,z);ray.direction.copy(d);const h=bvh.raycastFirst(ray,THREE.DoubleSide);if(h&&h.face&&d.dot(h.face.normal)>0)n++}return n>=2};
         for(const t of candP)if(dentroDe(t)){dS.push(...t);dM.push(capIdx)}
@@ -3444,7 +3594,7 @@ async function applyFreeZone(det,pull){
 let enVistaPrevia=false,vistaHerr=null,vistaActiva=null;
 // Demostración: la pieza más grande se queda quieta y cada una de las demás se aparta de ella
 // exactamente la misma distancia (en la dirección de su centro), así todas se ven sueltas por igual.
-// Encastre: la pieza más pequeña del par se aparta de la grande hasta salir por completo de ella
+// Encaje: la pieza más pequeña del par se aparta de la grande hasta salir por completo de ella
 // (aunque esté metida dentro, como el tallo bajo el sombrero) y queda además un hueco para ver el pin.
 function deltasEncastre(par){
   const d=new Map();if(par.length<2)return d;
@@ -3551,6 +3701,13 @@ setupCortePlano({THREE,scene,camera,renderer,orbit,TransformControls,status,vist
 // borde— y se resta del modelo con la misma operación booleana del Bisturí cuña: lo que queda dentro es la
 // pieza y el resto queda con el hueco exacto. Si el sólido se sale del modelo, esa parte no corta nada.
 let bvhLib=null;
+// Árbol de búsqueda para rayos. Si la biblioteca no está (no cargó), se usa el método normal de
+// Three.js: más lento, pero el corte sigue funcionando en vez de fallar.
+function crearBVH(geo,opts){
+  if(bvhLib?.MeshBVH){try{return new bvhLib.MeshBVH(geo,opts)}catch(e){console.warn('BVH:',e)}}
+  const mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({side:THREE.DoubleSide})),rc=new THREE.Raycaster();
+  return {lento:true,raycastFirst(ray){rc.ray.copy(ray);rc.near=0;rc.far=Infinity;const h=rc.intersectObject(mesh,false)[0];return h?{distance:h.distance,point:h.point,face:h.face,faceIndex:h.faceIndex}:null}};
+}
 // ---------- Textura después de cortar ----------
 // Los modelos con textura (imagen pegada, como el .glb de una figura) guardan coordenadas de textura por
 // vértice. Los cortes arman piezas nuevas sin esas coordenadas y se veían negras. Aquí se recuperan: cada
@@ -3668,10 +3825,10 @@ async function cortarConCunaSep(malla,mask,col,Dpref,reintentar=null){
   orden.forEach((f,i)=>{idxM[3*i]=T[3*f];idxM[3*i+1]=T[3*f+1];idxM[3*i+2]=T[3*f+2]});
   const geoM=new THREE.BufferGeometry();geoM.setAttribute('position',new THREE.Float32BufferAttribute(Float32Array.from(P),3));geoM.setIndex(new THREE.BufferAttribute(idxM,1));
   for(let i=0;i<nf;){const c=col[orden[i]];let j=i;while(j<nf&&col[orden[j]]===c)j++;geoM.addGroup(3*i,3*(j-i),cols.length);cols.push(c);i=j}
-  const bvh=bvhLib?.MeshBVH?new bvhLib.MeshBVH(geoM,{maxLeafTris:3,indirect:true}):null;if(bvh)geoM.boundsTree=bvh;
+  const bvh=crearBVH(geoM,{maxLeafTris:3,indirect:true});if(!bvh.lento)geoM.boundsTree=bvh;
   // Grosor del modelo bajo cada punto: la cuña nunca llega a menos de la mitad del grosor.
   const prof=new Float64Array(nV).fill(D);
-  if(bvh){const ray=new THREE.Ray(),o=new THREE.Vector3(),d=new THREE.Vector3();
+  if(!bvh.lento){const ray=new THREE.Ray(),o=new THREE.Vector3(),d=new THREE.Vector3();
     for(const v of zona){d.set(-vn[3*v],-vn[3*v+1],-vn[3*v+2]);o.set(P[3*v],P[3*v+1],P[3*v+2]).addScaledVector(d,diag*1e-4);ray.set(o,d);
       const h=bvh.raycastFirst(ray,THREE.DoubleSide);if(h)prof[v]=Math.max(Math.min(D,h.distance*.45),Math.min(D,diag*.004))}}
   for(let it=0;it<4;it++){const nuevo=zona.map(v=>{let s=prof[v],n=1;for(const w of vec.get(v)){s+=prof[w];n++}return Math.min(prof[v],s/n)});zona.forEach((v,i)=>prof[v]=nuevo[i])}
@@ -3796,7 +3953,7 @@ async function cortarConCunaSep(malla,mask,col,Dpref,reintentar=null){
   TL('booleana local grupos='+grupos.length+' cand='+nCand);
   return {piezas:[{lado:'seleccion',malla:pieza.malla,color:pieza.color},...(resto.malla.tri.length?[{lado:'resto',malla:resto.malla,color:resto.color}]:[])],cuna:'booleana'};
 }
-const ctxIntel={cortarConCuna:cortarConCunaSep,THREE,scene,camera,renderer,orbit,TransformControls,status,get modoVista(){return modoVista()},ocupadoSinVista:()=>bedMode||explode,registrarVista:v=>{if(vistaHerr===v)return;if(vistaActiva)cerrarVista(false);vistaHerr=v;avisarVista(false)},soltarVista:v=>{if(vistaHerr!==v)return;if(vistaActiva)cerrarVista(false);vistaHerr=null;avisarVista(false)},cerrarVista,abrirVista,rehacerVista,get enVista(){return !!vistaActiva},soupInFrame,faceColorKeys,faceMaterials,
+const ctxIntel={cortarConCuna:cortarConCunaSep,THREE,scene,camera,renderer,orbit,TransformControls,status,espera:(on,t)=>espera(on,t),get modoVista(){return modoVista()},ocupadoSinVista:()=>bedMode||explode,registrarVista:v=>{if(vistaHerr===v)return;if(vistaActiva)cerrarVista(false);vistaHerr=v;avisarVista(false)},soltarVista:v=>{if(vistaHerr!==v)return;if(vistaActiva)cerrarVista(false);vistaHerr=null;avisarVista(false)},cerrarVista,abrirVista,rehacerVista,get enVista(){return !!vistaActiva},soupInFrame,faceColorKeys,faceMaterials,
   get meshes(){return meshes},get selected(){return selected},seleccionar:m=>{selected=m;updateList()},busy:()=>bedMode||explode||xray,
   revisar:l=>revisarPiezas(l,'corte'),pintarPieza:(m,hex)=>pintarPiezaEntera(m,hex,{guardar:false,callado:true}),refrescarLista:()=>updateList(),
   onActivo:on=>{if(on){(transform.detach(),gizmoTarget=null);clearSurfaceOverlays()}setTimeout(sincronizarCorte,0)},
@@ -4201,7 +4358,7 @@ window.bisturi={
  medir(){if(medir){salirMedir();status('Medir apagado.')}else entrarMedir()},
  modoUnir(){if(unirModo){salirUnir();status('Unión cancelada.')}else entrarUnir()},
  eliminarPieza(){try{eliminarPieza()}catch(e){console.error(e);status('No se pudo eliminar la pieza: '+e.message)}},
- quitarEncastre(){try{quitarEncastre()}catch(e){console.error(e);status('No se pudo quitar el encastre: '+e.message)}},
+ quitarEncastre(){try{quitarEncastre()}catch(e){console.error(e);status('No se pudo quitar el encaje: '+e.message)}},
  modelSize(){root.updateMatrixWorld(true);const b=new THREE.Box3().setFromObject(root);return b.isEmpty()?null:b.getSize(new THREE.Vector3());},
  cameraQuaternion(){return camera.quaternion},
  proyectar(x,y,z){root.updateMatrixWorld(true);const v=new THREE.Vector3(x,y,z).applyMatrix4(root.matrixWorld).project(camera),r=renderer.domElement.getBoundingClientRect();return {x:r.left+(v.x+1)/2*r.width,y:r.top+(1-v.y)/2*r.height}},

@@ -44,18 +44,18 @@ function crearPaneles() {
   ] };
   paneles.bisturi = { titulo: 'Bisturí', nodos: [grupo(null, [$('bisturiPlanoPanel')])] };
   paneles.bisturiLibre = { titulo: 'Bisturí libre', nodos: [grupo(null, [$('bisturiLibrePanel')])] };
-  // Encastres en modo sencillo: tipo, cantidad, tamaño y un botón. Lo demás va en «Más opciones».
+  // Encajes en modo sencillo: tipo, cantidad, tamaño y un botón. Lo demás va en «Más opciones».
   {
     const f = almacen.querySelector('.connector-form'), lab = id => $(id).closest('label');
     // Tipos: cilindro (pin en una pieza y agujero en la otra), rectangular y cola de milano.
-    const nombres = { circular: 'Cilindro', rectangular: 'Rectangular', dovetail: 'Cola de milano' };
+    const nombres = { circular: 'Cilindro', rectangular: 'Rectangular', dovetail: 'Cola de milano', rosca: 'Rosca (objetos cilíndricos)' };
     const sel = $('pegShape'); sel.querySelector('[value="alignment"]')?.remove();
     for (const o of sel.options) o.textContent = nombres[o.value] || o.textContent;
     sel.prepend(sel.querySelector('[value="circular"]')); sel.value = 'circular'; sel.dispatchEvent(new Event('change'));
     lab('pegShape').firstChild.textContent = 'Tipo';
     const tam = document.createElement('label'); tam.append('Tamaño (mm)');
     const inp = document.createElement('input'); inp.id = 'pegSize'; inp.type = 'number'; inp.min = '1'; inp.max = '40'; inp.step = '0.5'; inp.placeholder = 'Auto'; inp.inputMode = 'decimal'; tam.append(inp);
-    const aplicar = $('pegApplyBtn'); aplicar.textContent = 'Agregar encastre'; aplicar.className = 'full';
+    const aplicar = $('pegApplyBtn'); aplicar.textContent = 'Agregar encaje'; aplicar.className = 'full';
     const mas = document.createElement('details'); mas.id = 'pegAvanzado'; mas.className = 'peg-avanzado';
     const res = document.createElement('summary'); res.textContent = 'Más opciones'; mas.append(res);
     mas.append($('pegDiameterLabel'), $('rectFields'), $('dovetailFields'), lab('pegDepth'), lab('pegClearance'), lab('pegMinWall'), lab('pegSpacing'), lab('pegOffsetU'), lab('pegOffsetV'), $('pegPreviewBtn'), $('pegTouchBtn'), $('pegResetBtn'), $('pegPreviewInfo'));
@@ -63,9 +63,9 @@ function crearPaneles() {
     const cantidad = lab('pegCount');
     f.replaceChildren(lab('pegShape'), cantidad, tam, aplicar, mas);
   }
-  // «Quitar encastre» va dentro de Encastres 3D, al final del panel.
+  // «Quitar encaje» va dentro de Encajes 3D, al final del panel.
   const quitarEnc = $('aQuitarEncastre'); quitarEnc.className = 'secondary full quitar-encastre';
-  paneles.encastres = { titulo: 'Encastres 3D', nodos: [grupo(null, [almacen.querySelector('.connector-form')]), grupo('Quitar', [quitarEnc])] };
+  paneles.encastres = { titulo: 'Encajes 3D', nodos: [grupo(null, [almacen.querySelector('.connector-form')]), grupo('Quitar', [quitarEnc])] };
   // Camas: «Ver cama en 3D» y «Mostrar todas las camas», y debajo la cama activa.
   $('bedViewSlot')?.replaceWith($('viewBed3D'));
   paneles.piezas = { titulo: 'Gestionar piezas', nodos: [
@@ -343,7 +343,7 @@ function montar() {
   const NOMBRES = [
     ['vCortePlano', 'Corte por plano'], ['vBisturi', 'Bisturí'], ['vBisturiLibre', 'Bisturí libre'],
     ['vBisturiMagnetico', 'Bisturí magnético'], ['vBisturiCurvo', 'Bisturí curvo'], ['vBisturiCuna', 'Bisturí cuña'], ['hInteligente', 'Separación inteligente'],
-    ['hSeleccion', 'Selección (Pincel)'], ['hEncastres', 'Encastres 3D'], ['vUnir', 'Unir piezas'],
+    ['hSeleccion', 'Selección (Pincel)'], ['hEncastres', 'Encajes 3D'], ['vUnir', 'Unir piezas'],
     ['vExplosion', 'Explosión'], ['vMover', 'Mover'], ['vRotar', 'Girar'], ['vEscalar', 'Escalar'],
     ['vSeleccionar', 'Seleccionar']
   ];

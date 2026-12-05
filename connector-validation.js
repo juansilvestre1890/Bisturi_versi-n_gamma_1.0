@@ -1,4 +1,4 @@
-/** Verificación de las medidas nominales de un encastre cilíndrico.
+/** Verificación de las medidas nominales de un encaje cilíndrico.
  * La holgura especificada es RADIAL, por tanto se suma dos veces al diámetro del alojamiento.
  * No certifica el resultado de las operaciones booleanas CSG ni el espesor real de las paredes.
  */
@@ -15,7 +15,7 @@ export function inspectConnectorSpec({diameter, depth, clearance}){
  */
 export function assertConnectorDepthFits({depth,clearance,maxDepth}){
   if (![depth,clearance,maxDepth].every(Number.isFinite) || depth<=0 || clearance<0 || maxDepth<=0)
-    throw Error('No se pudo determinar el espacio disponible para el encastre.');
+    throw Error('No se pudo determinar el espacio disponible para el encaje.');
   // La cavidad CSG baja hasta profundidad + holgura + 0.20 mm bajo el plano.
   const requiredDepth=depth+clearance+0.2;
   if(requiredDepth>=maxDepth)
@@ -45,7 +45,7 @@ export function assertRadialWallSamples({distances,socketRadius,minimumWall=1.2}
  */
 export function assertConnectorPostBooleanMeasurements({pegDistances,socketDistances,pegRadius,socketRadius,tolerance=0.15}){
   if(![pegRadius,socketRadius,tolerance].every(Number.isFinite)||pegRadius<=0||socketRadius<=pegRadius||tolerance<=0)
-    throw Error('Medidas nominales inválidas para verificar el encastre generado.');
+    throw Error('Medidas nominales inválidas para verificar el encaje generado.');
   const check=(values,expected,label)=>{
     if(!Array.isArray(values)||values.length<16)throw Error(`Muestras insuficientes para ${label}.`);
     let maxError=0,sum=0;

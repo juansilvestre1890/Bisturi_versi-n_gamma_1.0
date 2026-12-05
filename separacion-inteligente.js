@@ -1104,8 +1104,25 @@ export function setupSeparacionInteligente(ctx) {
   }, { capture: true });
 
   // ---------- ciclo ----------
+  // ---- partes por la forma en un trabajador (para no congelar la pantalla) ----
+  let turnoForma = 0, buscandoForma = false, trabajadorForma = null, idForma = 0;
+  function buscarForma(m, topo) {
+    buscandoForma = true;
+    const fin = r => { buscandoForma = false; return r; };
+    try {
+      trabajadorForma ??= new Worker(new URL(import.meta.url), { type: 'module' });
+      const id = ++idForma, pos = Float32Array.from(m.pos), tri = Uint32Array.from(m.tri), gemela = Int32Array.from(topo.gemela);
+      return new Promise(res => {
+        const al = ({ data }) => { if (data.id !== id) return; trabajadorForma.removeEventListener('message', al); res(data.error ? null : data); };
+        trabajadorForma.addEventListener('message', al);
+        trabajadorForma.onerror = () => { trabajadorForma = null; try { res(partesPorForma(m, topo)); } catch { res(null); } };
+        trabajadorForma.postMessage({ tipo: 'partesForma', id, pos, tri, gemela }, [pos.buffer, tri.buffer, gemela.buffer]);
+      }).then(fin);
+    } catch (e) { try { return Promise.resolve(fin(partesPorForma(m, topo))); } catch { return Promise.resolve(fin(null)); } }
+  }
   function iniciar(objetivo = null, her = null) {
     if (estado && !her) { salir(); return; }
+    if (turnoForma && !her && buscandoForma) { turnoForma++; buscandoForma = false; ctx.espera?.(false); $('hInteligente')?.classList.remove('activo'); status('Separación inteligente cancelada.'); return; }
     if ((ctx.ocupadoSinVista || ctx.busy)()) return status('Vuelve a la vista ensamblada para usar la Separación inteligente.');
     if (eligiendo) { eligiendo = false; $('hInteligente')?.classList.remove('activo'); status('Separación inteligente cancelada.'); return; }
     const visibles = ctx.meshes.filter(x => x.visible && !x.userData.bisturiAlignmentPin);
@@ -1157,17 +1174,30 @@ export function setupSeparacionInteligente(ctx) {
     let fijo = null; const conTextura = !!claves0.centros;
     if (conTextura) { suavizarClaves(claves, topo); fijo = limpiarManchas(claves, topo, m, claves0.centros); }
     const p = proponer(m, topo, claves, conTextura ? { maxPiezas: 16, minima: .01, fijo } : {});
-    if (conTextura) suavizarClaves(p.etiquetas, topo, 20);
-    const b = new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(m.pos, 3));
-    estado = { version: 0, cachePartes: null, prof: new Map(), marcadas: null, ocultas: new Set(), target, m, topo, cent: centroides(m), inv, mat, etiquetas: p.etiquetas, total: Math.max(p.total, 1), activa: p.total > 1 ? null : 0, diag: b.getSize(new THREE.Vector3()).length(), geo: target.geometry };
-    estado.conocidas = new Set(ctx.meshes); guardados.clear();
-    estado.pequenas = p.pequenas ?? null; estado.paleta = paletaActual = asignarColores(estado.etiquetas, estado.total, topo, estado.cent);
-    target.visible = false; ctx.onActivo?.(true); atenuar(target);
-    barra.querySelectorAll('button').forEach(x => x.disabled = false);
-    crearVista(); aplicarModo(); pintarChips(); ctx.registrarVista(vistaSep);
-    barra.hidden = false; $('hInteligente')?.classList.add('activo');
-    if (p.total > 1) { status(`Se proponen ${p.total} piezas (por colores y partes sueltas). Toca «Demostración» (abajo, en la barra de vistas) para verlas separadas; toca una pieza para pintarla; luego «Separar».`); vistaSep.texto = `Se proponen ${p.total} piezas (por colores y partes sueltas). Toca «Demostración» (abajo, en la barra de vistas) para verlas separadas; para corregir, toca una pieza y pinta; luego «Separar».`; ctx.abrirVista().then(() => { vistaSep.texto = TEXTO_VISTA; }); }
-    else status('No se encontraron colores ni partes sueltas. Pulsa «+ Nueva pieza» y pinta la zona que quieres separar; luego «Separar».');
+    // Un solo color (por ejemplo, un STL): las piezas se buscan por la forma, en segundo plano.
+    if (!conTextura && p.total <= 1 && nf >= 3000) {
+      const turno = ++turnoForma; $('hInteligente')?.classList.add('activo');
+      status('Un solo color: buscando las partes por la forma (pliegues, piel lisa, pelo y tejidos)…'); ctx.espera?.(true, 'Buscando partes por la forma…');
+      buscarForma(m, topo).then(r => {
+        ctx.espera?.(false); if (turno !== turnoForma || estado) return;
+        montar(r && r.total > 1 ? { etiquetas: r.etiquetas, total: r.total, pequenas: null } : p, !!(r && r.total > 1));
+      });
+      return;
+    }
+    montar(p, false);
+    function montar(p, porForma) {
+      if (conTextura) suavizarClaves(p.etiquetas, topo, 20);
+      const b = new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(m.pos, 3));
+      estado = { version: 0, cachePartes: null, prof: new Map(), marcadas: null, ocultas: new Set(), target, m, topo, cent: centroides(m), inv, mat, etiquetas: p.etiquetas, total: Math.max(p.total, 1), activa: p.total > 1 ? null : 0, diag: b.getSize(new THREE.Vector3()).length(), geo: target.geometry };
+      estado.conocidas = new Set(ctx.meshes); guardados.clear();
+      estado.pequenas = p.pequenas ?? null; estado.paleta = paletaActual = asignarColores(estado.etiquetas, estado.total, topo, estado.cent);
+      target.visible = false; ctx.onActivo?.(true); atenuar(target);
+      barra.querySelectorAll('button').forEach(x => x.disabled = false);
+      crearVista(); aplicarModo(); pintarChips(); ctx.registrarVista(vistaSep);
+      barra.hidden = false; $('hInteligente')?.classList.add('activo');
+      if (p.total > 1) { status(`Se proponen ${p.total} piezas (${porForma ? 'por la forma: pliegues y zonas lisas o rugosas' : 'por colores y partes sueltas'}). Toca «Demostración» (abajo, en la barra de vistas) para verlas separadas; toca una pieza para pintarla; luego «Separar».`); vistaSep.texto = `Se proponen ${p.total} piezas (por colores y partes sueltas). Toca «Demostración» (abajo, en la barra de vistas) para verlas separadas; para corregir, toca una pieza y pinta; luego «Separar».`; ctx.abrirVista().then(() => { vistaSep.texto = TEXTO_VISTA; }); }
+      else status('No se encontraron colores ni partes sueltas. Pulsa «+ Nueva pieza» y pinta la zona que quieres separar; luego «Separar».');
+    }
   }
   function salir() {
     if (!estado) return;
@@ -1449,6 +1479,115 @@ export function prepararForma(m, topo, escala = .012) {
   return { m, gem, area, h, et, n };
 }
 
+// Partes por la forma para modelos de un solo color (por ejemplo, un STL):
+// 1) regiones separadas por pliegues marcados (como «partirForma»);
+// 2) dentro de cada región, lo liso (piel) se separa de lo rugoso (pelo, tejidos) solo si queda
+//    un borde limpio entre ambos; 3) las partes muy pequeñas se unen a su vecina.
+// Devuelve { etiquetas (0 = la mayor), total }.
+export function partesPorForma(m, topo) {
+  const P = m.pos, T = m.tri, nf = T.length / 3, gem = topo.gemela;
+  const fino = prepararForma(m, topo, .004), A = fino.area; let tot = 0, sumA = 0;
+  for (let f = 0; f < nf; f++) { tot += A[f]; const a = 3 * T[3 * f], b = 3 * T[3 * f + 1]; sumA += Math.hypot(P[a] - P[b], P[a + 1] - P[b + 1], P[a + 2] - P[b + 2]); }
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (let i = 0; i < P.length; i += 3) { x0 = Math.min(x0, P[i]); x1 = Math.max(x1, P[i]); y0 = Math.min(y0, P[i + 1]); y1 = Math.max(y1, P[i + 1]); z0 = Math.min(z0, P[i + 2]); z1 = Math.max(z1, P[i + 2]); }
+  const diag = Math.hypot(x1 - x0, y1 - y0, z1 - z0) || 1, arista = sumA / nf || diag / 100;
+  // rugosidad: cuánto se pliega la superficie a escala fina, promediado en la vecindad
+  const pasadas = Math.max(20, Math.min(600, Math.round((.042 * diag / arista) ** 2)));
+  let r = new Float32Array(nf), r2 = new Float32Array(nf);
+  for (let f = 0; f < nf; f++) r[f] = Math.abs(fino.h[f]);
+  for (let it = 0; it < pasadas; it++) {
+    for (let f = 0; f < nf; f++) { let s = r[f], c = 1; for (let k = 0; k < 3; k++) { const g = gem[3 * f + k]; if (g >= 0) { s += r[(g / 3) | 0]; c++; } } r2[f] = s / c; }
+    const t = r; r = r2; r2 = t;
+  }
+  // umbral entre liso y rugoso (Otsu, por área)
+  let mx = 0; for (let f = 0; f < nf; f++) if (r[f] > mx) mx = r[f];
+  const B = 256, hist = new Float64Array(B); for (let f = 0; f < nf; f++) hist[Math.min(B - 1, (r[f] / (mx || 1) * B) | 0)] += A[f];
+  let mejor = 0, bt = 0, w0 = 0, s0 = 0, st = 0; for (let b = 0; b < B; b++) st += b * hist[b];
+  for (let b = 0; b < B; b++) { w0 += hist[b]; s0 += b * hist[b]; const w1 = tot - w0; if (!w0 || !w1) continue; const v = w0 * w1 * (s0 / w0 - (st - s0) / w1) ** 2; if (v > mejor) { mejor = v; bt = b; } }
+  const um = (bt + .5) / B * mx, R = new Uint8Array(nf); for (let f = 0; f < nf; f++) R[f] = r[f] > um ? 1 : 0;
+  const E = partirForma(prepararForma(m, topo, .012), .5).etiquetas;
+  // manchas pequeñas de liso/rugoso dentro de cada región: se voltean
+  const pila = [];
+  for (let v = 0; v < 3; v++) {
+    const c = new Int32Array(nf).fill(-1), ar = []; let nc = 0;
+    for (let f0 = 0; f0 < nf; f0++) { if (c[f0] >= 0) continue; c[f0] = nc; let a = 0; pila.push(f0);
+      while (pila.length) { const f = pila.pop(); a += A[f]; for (let k = 0; k < 3; k++) { const g = gem[3 * f + k]; if (g < 0) continue; const F = (g / 3) | 0; if (c[F] < 0 && E[F] === E[f] && R[F] === R[f]) { c[F] = nc; pila.push(F); } } }
+      ar.push(a); nc++; }
+    let n = 0; for (let f = 0; f < nf; f++) if (ar[c[f]] < tot * .01) { R[f] ^= 1; n++; }
+    if (!n) break;
+  }
+  // liso/rugoso solo parte una región si el borde entre ambos es limpio (corto para su área)
+  let nE = 0; for (let f = 0; f < nf; f++) if (E[f] >= nE) nE = E[f] + 1;
+  const A0 = new Float64Array(nE), A1 = new Float64Array(nE), Lb = new Float64Array(nE);
+  for (let f = 0; f < nf; f++) { (R[f] ? A1 : A0)[E[f]] += A[f];
+    for (let k = 0; k < 3; k++) { const g = gem[3 * f + k]; if (g < 0) continue; const F = (g / 3) | 0; if (F < f || E[F] !== E[f] || R[F] === R[f]) continue;
+      const va = T[3 * f + k], vb = T[3 * f + (k + 1) % 3]; Lb[E[f]] += Math.hypot(P[3 * va] - P[3 * vb], P[3 * va + 1] - P[3 * vb + 1], P[3 * va + 2] - P[3 * vb + 2]); } }
+  const parte = new Uint8Array(nE); for (let e = 0; e < nE; e++) { const mn = Math.min(A0[e], A1[e]); parte[e] = mn > tot * .01 && Lb[e] / Math.sqrt(mn) < 8 ? 1 : 0; }
+  for (let f = 0; f < nf; f++) if (!parte[E[f]]) R[f] = A1[E[f]] > A0[E[f]] ? 1 : 0;
+  // El borde entre liso y rugoso se afina para que vaya por la línea real (la línea del pelo sobre la piel):
+  // 1) en una franja a cada lado del borde se vuelve a medir la rugosidad, ahora de cerca;
+  // 2) se quitan las manchitas que deja esa medida;
+  // 3) el borde se acomoda al surco donde se unen las dos superficies («cuencas» con marcadores).
+  if (!globalThis.SIN_AJUSTE_BORDE) {
+    const franja = (ancho, cond) => {
+      const dist = new Int32Array(nf).fill(-1), cola = [];
+      for (let f = 0; f < nf; f++) { if (!cond(f)) continue; for (let k = 0; k < 3; k++) { const g = gem[3 * f + k]; if (g >= 0 && E[(g / 3) | 0] === E[f] && R[(g / 3) | 0] !== R[f]) { dist[f] = 0; cola.push(f); break; } } }
+      for (let i = 0; i < cola.length; i++) { const f = cola[i]; if (dist[f] >= ancho) continue; for (let k = 0; k < 3; k++) { const g = gem[3 * f + k]; if (g < 0) continue; const F = (g / 3) | 0; if (dist[F] < 0 && E[F] === E[f]) { dist[F] = dist[f] + 1; cola.push(F); } } }
+      return { dist, cola };
+    };
+    const ancho = Math.max(4, Math.min(60, Math.round(.045 * diag / arista)));
+    const { dist, cola } = franja(ancho, f => parte[E[f]]);
+    // 1) rugosidad de cerca (radio ~1,2 % del modelo), solo dentro de la franja
+    const pasC = Math.max(6, Math.min(150, Math.round((.007 * diag / arista) ** 2)));
+    let rl = new Float32Array(nf), rl2 = new Float32Array(nf);
+    for (const f of cola) rl[f] = Math.abs(fino.h[f]);
+    // los vecinos de fuera de la franja aportan su valor de lejos (ya promediado)
+    for (let it = 0; it < pasC; it++) {
+      for (const f of cola) { let s2 = rl[f], c = 1; for (let k = 0; k < 3; k++) { const g = gem[3 * f + k]; if (g < 0) continue; const F = (g / 3) | 0; s2 += dist[F] >= 0 ? rl[F] : r[F]; c++; } rl2[f] = s2 / c; }
+      for (const f of cola) rl[f] = rl2[f];
+    }
+    for (const f of cola) if (dist[f] < ancho) R[f] = rl[f] > um ? 1 : 0;
+    // 2) manchitas dentro de la franja: se voltean
+    for (let v = 0; v < 2; v++) {
+      const c = new Int32Array(nf).fill(-1); let cambio = 0;
+      for (const f0 of cola) { if (c[f0] >= 0) continue; const lista = [f0]; c[f0] = f0; let a = 0, toca = false;
+        for (let i = 0; i < lista.length; i++) { const f = lista[i]; a += A[f]; for (let k = 0; k < 3; k++) { const g = gem[3 * f + k]; if (g < 0) continue; const F = (g / 3) | 0; if (E[F] !== E[f] || R[F] !== R[f]) continue; if (dist[F] < 0) { toca = true; continue; } if (c[F] < 0) { c[F] = f0; lista.push(F); } } }
+        if (!toca && a < tot * .01) { for (const f of lista) R[f] ^= 1; cambio++; } }
+      if (!cambio) break;
+    }
+    // 3) acomodar al surco en una franja angosta
+    const angosto = Math.max(2, Math.min(12, Math.round(.008 * diag / arista)));
+    const fr = franja(angosto, f => parte[E[f]]);
+    const hs = new Float32Array(nf); for (const f of fr.cola) hs[f] = fino.h[f];
+    const nuevo = new Int8Array(nf).fill(-1), heap = [], push = (c, f) => { heap.push([c, f]); let i = heap.length - 1; while (i) { const q = (i - 1) >> 1; if (heap[q][0] <= c) break; heap[i] = heap[q]; i = q; } heap[i] = [c, f]; };
+    const pop = () => { const top = heap[0], x = heap.pop(); if (heap.length) { let i = 0; for (;;) { let c = 2 * i + 1; if (c >= heap.length) break; if (c + 1 < heap.length && heap[c + 1][0] < heap[c][0]) c++; if (heap[c][0] >= x[0]) break; heap[i] = heap[c]; i = c; } heap[i] = x; } return top; };
+    for (const f of fr.cola) if (fr.dist[f] === angosto) { nuevo[f] = R[f]; push(hs[f], f); }
+    while (heap.length) { const [, f] = pop(); for (let k = 0; k < 3; k++) { const g = gem[3 * f + k]; if (g < 0) continue; const F = (g / 3) | 0; if (fr.dist[F] < 0 || nuevo[F] >= 0 || E[F] !== E[f]) continue; nuevo[F] = nuevo[f]; push(hs[F], F); } }
+    for (const f of fr.cola) if (nuevo[f] >= 0) R[f] = nuevo[f];
+  }
+  // piezas: zonas conectadas con la misma región y el mismo tipo de superficie
+  const et = new Int32Array(nf).fill(-1); let nc = 0;
+  for (let f0 = 0; f0 < nf; f0++) { if (et[f0] >= 0) continue; et[f0] = nc; pila.push(f0);
+    while (pila.length) { const f = pila.pop(); for (let k = 0; k < 3; k++) { const g = gem[3 * f + k]; if (g < 0) continue; const F = (g / 3) | 0; if (et[F] < 0 && E[F] === E[f] && R[F] === R[f]) { et[F] = nc; pila.push(F); } } }
+    nc++; }
+  // las muy pequeñas se unen a la vecina con la que comparten más borde
+  const minima = tot * .006;
+  for (let vuelta = 0; vuelta < 8; vuelta++) {
+    const ar = new Float64Array(nc); for (let f = 0; f < nf; f++) ar[et[f]] += A[f];
+    const borde = new Map();
+    for (let f = 0; f < nf; f++) for (let k = 0; k < 3; k++) { const g = gem[3 * f + k]; if (g < 0) continue; const a = et[f], b = et[(g / 3) | 0]; if (a === b || ar[a] >= minima) continue; let mm = borde.get(a); if (!mm) borde.set(a, mm = new Map()); mm.set(b, (mm.get(b) || 0) + 1); }
+    if (!borde.size) break;
+    const map = new Int32Array(nc).map((_, i) => i), raiz = x => { while (map[x] !== x) x = map[x]; return x; };
+    [...borde.keys()].sort((x, y) => ar[x] - ar[y]).forEach(a => { let bb = -1, bm = -1; for (const [b, c] of borde.get(a)) { const rb = raiz(b); if (rb === a) continue; if (c > bm) { bm = c; bb = rb; } } if (bb >= 0) map[a] = bb; });
+    for (let f = 0; f < nf; f++) et[f] = raiz(et[f]);
+  }
+  // numeradas de mayor a menor
+  const ar = new Map(); for (let f = 0; f < nf; f++) ar.set(et[f], (ar.get(et[f]) || 0) + A[f]);
+  const orden = [...ar.keys()].sort((a, b) => ar.get(b) - ar.get(a)), nuevo = new Map(orden.map((k, i) => [k, i]));
+  for (let f = 0; f < nf; f++) et[f] = nuevo.get(et[f]);
+  return { etiquetas: et, total: orden.length };
+}
+
 // Parte barata (se repite al mover «Detalle»): une regiones hasta dejar solo las fronteras claras.
 export function partirForma(prep, detalle = .8) {
   const { m, gem, area, h, n } = prep, P = m.pos, T = m.tri, nf = T.length / 3, et = Int32Array.from(prep.et);
@@ -1714,6 +1853,11 @@ if (typeof WorkerGlobalScope !== 'undefined' && typeof self !== 'undefined' && s
   let prep = null, clave = null;
   self.onmessage = ({ data }) => {
     if (data.tipo === 'simplificar') { mensajeSimplificar(data); return; }
+    if (data.tipo === 'partesForma') {
+      try { const r = partesPorForma({ pos: data.pos, tri: data.tri }, { gemela: data.gemela }); postMessage({ id: data.id, etiquetas: r.etiquetas, total: r.total }, [r.etiquetas.buffer]); }
+      catch (e) { postMessage({ id: data.id, error: String(e && e.message || e) }); }
+      return;
+    }
     const { id, detalle } = data;
     try {
       if (data.pos) { prep = prepararForma({ pos: data.pos, tri: data.tri }, { gemela: data.gemela }); clave = data.clave; }

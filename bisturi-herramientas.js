@@ -407,15 +407,19 @@ export function setupBisturi(ctx) {
   const infoNodos = () => { $('bisturiLibreInfo').textContent = !nodos.length ? 'Sin puntos. Toca la figura para empezar.' : nodos.length < 3 ? `${nodos.length} punto(s). Sigue tocando alrededor de la zona.` : `${nodos.length} puntos. Toca el primer punto (verde) para cerrar y cortar.`; };
   function dibujarNodos() {
     limpiarCapa(); if (modo !== 'libre' || !nodos.length) return;
-    const q = nodos.map(proyectar);
-    c2.lineWidth = 2.5; c2.strokeStyle = '#ffb020'; c2.setLineDash([]);
-    c2.beginPath(); q.forEach((p, i) => i ? c2.lineTo(p.x, p.y) : c2.moveTo(p.x, p.y)); c2.stroke();
-    if (nodos.length >= 3) { c2.setLineDash([6, 6]); c2.beginPath(); c2.moveTo(q[q.length - 1].x, q[q.length - 1].y); c2.lineTo(q[0].x, q[0].y); c2.stroke(); c2.setLineDash([]); }
+    const q = nodos.map(proyectar), V = nodos.map(v => window.bisturiVisible ? window.bisturiVisible(v) : true);
+    // lo que queda detrás del modelo se ve tenue, para saber dónde está de verdad
+    c2.strokeStyle = '#ffb020';
+    for (let i = 1; i < q.length; i++) { const vis = V[i - 1] && V[i]; c2.globalAlpha = vis ? 1 : .35; c2.lineWidth = vis ? 2.5 : 2; c2.setLineDash(vis ? [] : [5, 5]); c2.beginPath(); c2.moveTo(q[i - 1].x, q[i - 1].y); c2.lineTo(q[i].x, q[i].y); c2.stroke(); }
+    c2.globalAlpha = 1; c2.lineWidth = 2.5;
+    if (nodos.length >= 3) { c2.globalAlpha = V[0] && V[q.length - 1] ? 1 : .35; c2.setLineDash([6, 6]); c2.beginPath(); c2.moveTo(q[q.length - 1].x, q[q.length - 1].y); c2.lineTo(q[0].x, q[0].y); c2.stroke(); c2.setLineDash([]); c2.globalAlpha = 1; }
     q.forEach((p, i) => {
+      if (!V[i]) { c2.globalAlpha = .55; c2.beginPath(); c2.arc(p.x, p.y, i === 0 ? 6 : 3.5, 0, Math.PI * 2); c2.lineWidth = 1.2; c2.strokeStyle = i === 0 ? '#16c45a' : '#ffffff'; c2.stroke(); c2.globalAlpha = 1; return; }
       c2.beginPath(); c2.arc(p.x, p.y, i === 0 ? 11 : 6, 0, Math.PI * 2);
       c2.fillStyle = i === 0 ? (nodos.length >= 3 ? '#16c45a' : '#ffb020') : '#fff'; c2.fill();
       c2.lineWidth = 2; c2.strokeStyle = '#0b1e3d'; c2.stroke();
     });
+    c2.globalAlpha = 1;
   }
   (function bucleNodos() { if (modo === 'libre' && nodos.length && !trazo) dibujarNodos(); requestAnimationFrame(bucleNodos); })();
   function tocarNodo(p) {

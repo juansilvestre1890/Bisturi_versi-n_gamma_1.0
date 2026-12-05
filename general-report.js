@@ -20,6 +20,6 @@ export function buildGeneralReport({name,date,bed,nozzle,entries}){
     if(r?.level==='unknown'||r?.level==='error')lines.push('   Motivo: '+clean(r.reason||'No se pudo completar la comprobación.'));
   });
   lines.push('',
-    'ALCANCE: esta revisión topológica no detecta todas las autointersecciones, paredes delgadas ni problemas de ajuste de encastres. No garantiza que los STL sean imprimibles; revisa las piezas en tu laminador.');
+    'ALCANCE: esta revisión topológica no detecta todas las autointersecciones, paredes delgadas ni problemas de ajuste de encajes. No garantiza que los STL sean imprimibles; revisa las piezas en tu laminador.');
   return lines.join('\n')+'\n';
 }

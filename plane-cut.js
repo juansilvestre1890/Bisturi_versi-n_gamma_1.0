@@ -63,7 +63,7 @@ function construir(r,geometry,cutLevel){
     g.setAttribute('position',new THREE.Float32BufferAttribute(out,3));return g;
   };
   const upper=make('encima'),lower=make('debajo');
-  // Centro de encastre: punto de la sección más alejado de su contorno (círculo inscrito aproximado).
+  // Centro de encaje: punto de la sección más alejado de su contorno (círculo inscrito aproximado).
   const P=upper.getAttribute('position').array,box=geometry.boundingBox,eps=Math.max(box.max.y-box.min.y,1)*1e-5,cut=cutLevel;
   const enCara=A=>{const t=[];for(let i=0;i<A.length;i+=9)if(Math.abs(A[i+1]-cut)<=eps&&Math.abs(A[i+4]-cut)<=eps&&Math.abs(A[i+7]-cut)<=eps)t.push(i);return t;};
   const Q=lower.getAttribute('position').array,tapaQ=enCara(Q);

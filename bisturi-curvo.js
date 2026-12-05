@@ -525,7 +525,9 @@ export function setupBisturiCuna(ctx) {
     g.computeVertexNormals(); g.computeBoundingBox(); return g;
   }
   function actualizarCuna() {
-    const ver = activo && fase === 'cuna' && !ctx.enVista;
+    // mientras se ajusta un punto la cuña se oculta (solo se ven la línea y los puntos)
+    const ajustando = (gesto?.modo === 'punto' && gesto.movido);
+    const ver = activo && fase === 'cuna' && !ctx.enVista && !ajustando;
     if (ver) { try { const g = geometriaCuna(); cunaVis.geometry.dispose(); cunaVis.geometry = g; aristas.geometry.dispose(); aristas.geometry = new THREE.EdgesGeometry(g, 20); } catch (e) { info(e.message); } }
     cunaVis.visible = aristas.visible = ver; window.bisturiRedibujar?.();
   }
@@ -538,9 +540,17 @@ export function setupBisturiCuna(ctx) {
     capa.hidden = !activo || fase === 'vista' || ctx.enVista; if (capa.hidden) return;
     const pol = contorno(); if (!pol.length) return;
     const P = pol.map(p => aPantalla(p.x, p.y, p.w));
-    c2.lineWidth = 2.5; c2.strokeStyle = '#ffd23f'; c2.beginPath(); P.forEach((p, i) => i ? c2.lineTo(p.x, p.y) : c2.moveTo(p.x, p.y)); if (cerrado || cil) c2.closePath(); c2.stroke();
-    if (cil) return;
-    P.forEach((p, i) => { c2.beginPath(); c2.arc(p.x, p.y, i === elegido ? 8 : 6, 0, Math.PI * 2); c2.fillStyle = i === elegido ? '#4aa8ff' : (i === 0 && !cerrado ? '#ff9f1c' : '#ffd23f'); c2.fill(); c2.lineWidth = 2; c2.strokeStyle = '#0b1e3d'; c2.stroke(); });
+    if (cil) { c2.lineWidth = 2.5; c2.strokeStyle = '#ffd23f'; c2.beginPath(); P.forEach((p, i) => i ? c2.lineTo(p.x, p.y) : c2.moveTo(p.x, p.y)); c2.closePath(); c2.stroke(); return; }
+    // lo que queda detrás del modelo se ve tenue (punteado) para saber dónde está de verdad
+    const V = pol.map(p => verPunto(p));
+    const nT = cerrado ? P.length : P.length - 1;
+    for (let k = 0; k < nT; k++) {
+      const a = P[k], b = P[(k + 1) % P.length], vis = V[k] && V[(k + 1) % P.length];
+      c2.globalAlpha = vis ? 1 : .35; c2.setLineDash(vis ? [] : [5, 5]); c2.lineWidth = vis ? 2.5 : 2; c2.strokeStyle = '#ffd23f';
+      c2.beginPath(); c2.moveTo(a.x, a.y); c2.lineTo(b.x, b.y); c2.stroke();
+    }
+    c2.setLineDash([]); c2.globalAlpha = 1;
+    P.forEach((p, i) => { if (!V[i] && i !== elegido) { c2.globalAlpha = .55; c2.beginPath(); c2.arc(p.x, p.y, 3.5, 0, Math.PI * 2); c2.lineWidth = 1.2; c2.strokeStyle = '#ffd23f'; c2.stroke(); c2.globalAlpha = 1; return; } c2.beginPath(); c2.arc(p.x, p.y, i === elegido ? 8 : 6, 0, Math.PI * 2); c2.fillStyle = i === elegido ? '#4aa8ff' : (i === 0 && !cerrado ? '#ff9f1c' : '#ffd23f'); c2.fill(); c2.lineWidth = 2; c2.strokeStyle = '#0b1e3d'; c2.stroke(); }); c2.globalAlpha = 1;
   }
   orbit.addEventListener('change', () => { if (activo) dibujar(); });
   window.addEventListener('resize', () => { if (activo) dibujar(); });
@@ -659,11 +669,14 @@ export function setupBisturiCuna(ctx) {
       orbit.mouseButtons.LEFT = null; orbit.mouseButtons.RIGHT = THREE.MOUSE.ROTATE; orbit.touches.ONE = null; orbit.touches.TWO = THREE.TOUCH.DOLLY_ROTATE;
     } else if (!on && original) { orbit.mouseButtons.LEFT = original.L; orbit.mouseButtons.RIGHT = original.R; orbit.touches.ONE = original.U; orbit.touches.TWO = original.D; original = null; }
   }
-  function buscarPunto(x, y, radio) { let mejor = -1, dm = radio; puntos.forEach((p, i) => { const s = aPantalla(p.x, p.y, p.w), d = Math.hypot(s.x - x, s.y - y); if (d < dm) { dm = d; mejor = i; } }); return mejor; }
+  function buscarPunto(x, y, radio) { let mejor = -1, dm = radio; puntos.forEach((p, i) => { const s = aPantalla(p.x, p.y, p.w), d = Math.hypot(s.x - x, s.y - y); if (d < dm && (i === elegido || verPunto(p))) { dm = d; mejor = i; } }); return mejor; }
+  // ¿el punto se ve desde la cámara o lo tapa el modelo?
+  function verPunto(p) { return window.bisturiVisible ? window.bisturiVisible(aMundo(p.x, p.y, p.w)) : true; }
   function buscarLinea(x, y) {
     if (!cerrado || cil) return -1; let mejor = -1, dm = 14;
     for (let i = 0; i < puntos.length; i++) {
       const a = aPantalla(puntos[i].x, puntos[i].y, puntos[i].w), b2 = puntos[(i + 1) % puntos.length], b = aPantalla(b2.x, b2.y, b2.w);
+      if (!verPunto(puntos[i]) && !verPunto(b2)) continue;
       const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / l2)), d = Math.hypot(a.x + t * dx - x, a.y + t * dy - y);
       if (d < dm && t > .05 && t < .95) { dm = d; mejor = i; }
     }

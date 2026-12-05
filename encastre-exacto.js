@@ -1,5 +1,5 @@
-// Encastres exactos sobre la cara plana de un corte (sin operaciones booleanas).
-// La tapa del corte se vuelve a triangular dejando la huella de cada encastre como hueco,
+// Encajes exactos sobre la cara plana de un corte (sin operaciones booleanas).
+// La tapa del corte se vuelve a triangular dejando la huella de cada encaje como hueco,
 // y se añade un prisma recto a lo largo de la normal: saliente (pasador) o hacia dentro
 // (alojamiento). El resultado es cerrado por construcción y se comprueba antes de devolverlo.
 import { soldar, orientar, analizar, volumen, componentes, topologia, extraer } from './nucleo-malla.js?v=2.10';
@@ -35,7 +35,7 @@ function distTri(p, a, b, c) {
 /**
  * soup: Float32Array de triángulos (coordenadas de mundo, mm).
  * plano: { point:[x,y,z], normal:[x,y,z] } — el plano del corte.
- * huellas: [[ [x,y,z], ... ], ...] — polígonos sobre el plano (uno por encastre).
+ * huellas: [[ [x,y,z], ... ], ...] — polígonos sobre el plano (uno por encaje).
  * profundidad: mm a lo largo de sentido·normal. sentido: +1 o −1.
  * tipo: 'saliente' (añade material) o 'hueco' (quita material).
  * muro: espesor mínimo de material alrededor de un hueco (mm).
@@ -116,14 +116,14 @@ function procesarCuerpo(m, origen, { plano, huellas, profundidad, sentido, tipo,
   const huellas2 = formas.map(f => { let p2 = f.base.map(a2), inv = false; if (area2(p2) > 0) { p2 = p2.reverse(); inv = true; } f.inv = inv; return p2; }); // huecos: horarios
   huellas2.forEach((h2, idx) => {
     const padre = exteriores.find(e => h2.every(p => dentro2(p, e.p2)));
-    if (!padre) throw Error(`El encastre ${idx + 1} se sale de la cara del corte. Muévelo hacia el centro o redúcelo.`);
-    for (const ag of agujeros) if (ag.padre === padre && h2.some(p => dentro2(p, ag.p2))) throw Error(`El encastre ${idx + 1} cae sobre un hueco de la pieza.`);
+    if (!padre) throw Error(`El encaje ${idx + 1} se sale de la cara del corte. Muévelo hacia el centro o redúcelo.`);
+    for (const ag of agujeros) if (ag.padre === padre && h2.some(p => dentro2(p, ag.p2))) throw Error(`El encaje ${idx + 1} cae sobre un hueco de la pieza.`);
     for (const r of [padre, ...agujeros.filter(a => a.padre === padre)]) {
       for (let i = 0; i < r.p2.length; i++) {
         const A = r.p2[i], B = r.p2[(i + 1) % r.p2.length];
         for (let j = 0; j < h2.length; j++) {
-          if (distSeg2(h2[j], A, B) < margen) throw Error(`El encastre ${idx + 1} queda a menos de ${margen} mm del borde de la pieza. Muévelo hacia el centro o redúcelo.`);
-          if (segCruza(A, B, h2[j], h2[(j + 1) % h2.length])) throw Error(`El encastre ${idx + 1} cruza el borde de la pieza.`);
+          if (distSeg2(h2[j], A, B) < margen) throw Error(`El encaje ${idx + 1} queda a menos de ${margen} mm del borde de la pieza. Muévelo hacia el centro o redúcelo.`);
+          if (segCruza(A, B, h2[j], h2[(j + 1) % h2.length])) throw Error(`El encaje ${idx + 1} cruza el borde de la pieza.`);
         }
       }
     }
@@ -142,7 +142,7 @@ function procesarCuerpo(m, origen, { plano, huellas, profundidad, sentido, tipo,
       holes.push(ids.length); ids.push(...r.ids); coords.push(...r.p2.flat());
     }
     const t = earcut(coords, holes, 2);
-    if (!t.length) throw Error('No se pudo triangular la cara del corte con los encastres.');
+    if (!t.length) throw Error('No se pudo triangular la cara del corte con los encajes.');
     for (let i = 0; i < t.length; i += 3) {
       const [x1, y1] = [coords[2 * t[i]], coords[2 * t[i] + 1]], [x2, y2] = [coords[2 * t[i + 1]], coords[2 * t[i + 1] + 1]], [x3, y3] = [coords[2 * t[i + 2]], coords[2 * t[i + 2] + 1]];
       const ccw = (x2 - x1) * (y3 - y1) - (x3 - x1) * (y2 - y1) > 0;
@@ -216,9 +216,9 @@ function procesarCuerpo(m, origen, { plano, huellas, profundidad, sentido, tipo,
   // 7) Orientación coherente y comprobaciones.
   const res0 = { pos: Float32Array.from(pos2), tri: Uint32Array.from(caras) };
   const r = orientar(res0), res = r.malla, info = analizar(res);
-  if (!info.cerrada) throw Error('El resultado no quedó cerrado; mueve un poco los encastres.');
+  if (!info.cerrada) throw Error('El resultado no quedó cerrado; mueve un poco los encajes.');
   const v0 = Math.abs(volumen(m)), v1 = Math.abs(volumen(res)), cambio = v1 - v0, esperado = tipo === 'saliente' ? volumenEsperado : -volumenEsperado;
-  if (Math.abs(cambio - esperado) > Math.max(0.02 * volumenEsperado, 1e-3)) throw Error(`El cambio de volumen (${cambio.toFixed(2)} mm³) no coincide con el esperado (${esperado.toFixed(2)} mm³): el encastre atraviesa la pieza. Reduce la profundidad o muévelo.`);
+  if (Math.abs(cambio - esperado) > Math.max(0.02 * volumenEsperado, 1e-3)) throw Error(`El cambio de volumen (${cambio.toFixed(2)} mm³) no coincide con el esperado (${esperado.toFixed(2)} mm³): el encaje atraviesa la pieza. Reduce la profundidad o muévelo.`);
 
   // 8) Espesor alrededor de los huecos: ningún punto del alojamiento cerca de la superficie original.
   if (tipo === 'hueco') {
@@ -248,7 +248,7 @@ function procesarCuerpo(m, origen, { plano, huellas, profundidad, sentido, tipo,
 }
 
 // Separa la pieza en cuerpos (dos cuerpos que se tocan, como sombrero y tallo, no se mezclan)
-// y aplica cada encastre al cuerpo cuya cara de corte lo contiene.
+// y aplica cada encaje al cuerpo cuya cara de corte lo contiene.
 // Con partes superpuestas (cohete: punta metida en el cuerpo), un alojamiento puede atravesar una
 // parte delgada: si otra parte en ese punto lo recibe entero y bien, a la delgada se le resta el
 // alojamiento con una operación booleana (opciones.restar) y queda con un hueco pasante tapado por la otra.
@@ -262,14 +262,14 @@ export async function aplicarEncastreExacto(soup, opciones) {
   const destino = opciones.huellas.map(() => []);
   opciones.huellas.forEach((_, k) => {
     const llenos = estados.map((e, i) => e[k] === 2 ? i : -1).filter(i => i >= 0), parciales = estados.map((e, i) => e[k] === 1 ? i : -1).filter(i => i >= 0);
-    if (!llenos.length) throw Error(parciales.length ? `El encastre ${k + 1} cruza el borde de la cara del corte. Muévelo hacia el centro o redúcelo.` : `El encastre ${k + 1} se sale de la cara del corte. Muévelo hacia el centro o redúcelo.`);
+    if (!llenos.length) throw Error(parciales.length ? `El encaje ${k + 1} cruza el borde de la cara del corte. Muévelo hacia el centro o redúcelo.` : `El encaje ${k + 1} se sale de la cara del corte. Muévelo hacia el centro o redúcelo.`);
     if (opciones.tipo === 'hueco') {
       // El hueco debe abrirse en todas las partes superpuestas en ese punto; si alguna lo toca solo en parte, el hueco quedaría tapado.
       if (parciales.length) throw Error(`El alojamiento ${k + 1} queda a medias sobre otra parte del modelo que se superpone en el corte (el modelo tiene partes superpuestas). Muévelo a una zona donde todas las partes lo cubran o no lo toquen.`);
       destino[k] = llenos;
     } else destino[k] = [llenos[0]];
   });
-  const num = (msg, mias) => msg.replace(/(encastre|alojamiento) (\d+)/, (_, w, j) => `${w} ${opciones.huellas.indexOf(mias[j - 1]) + 1}`);
+  const num = (msg, mias) => msg.replace(/(encaje|encastre|alojamiento) (\d+)/, (_, w, j) => `${w} ${opciones.huellas.indexOf(mias[j - 1]) + 1}`);
   // 1) Cada cuerpo con su método exacto; los superpuestos que fallen quedan pendientes.
   const res = cuerpos.map(() => null), errores = cuerpos.map(() => null), exacto = cuerpos.map(() => false);
   cuerpos.forEach((c, i) => {

@@ -26,8 +26,8 @@ export function setupCortePlano(ctx) {
     const lista = objetivos(); if (!lista.length) { ctx.status('Abre un modelo para usar el corte por plano.'); return false; }
     const b = cajaDe(lista), c = b.getCenter(new THREE.Vector3()), lado = b.getSize(new THREE.Vector3()).length() * 0.75;
     const geo = new THREE.PlaneGeometry(1, 1);
-    plano = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x1f8fff, transparent: true, opacity: .32, side: THREE.DoubleSide, depthWrite: false }));
-    const borde = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0x41d2ff }));
+    plano = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: .32, side: THREE.DoubleSide, depthWrite: false }));
+    const borde = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0x4ade80 }));
     plano.add(borde); plano.renderOrder = 15; plano.position.copy(c); plano.scale.set(lado, lado, 1);
     scene.add(plano);
     gizmo = new TransformControls(camera, renderer.domElement);

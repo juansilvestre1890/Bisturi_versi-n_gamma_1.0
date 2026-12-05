@@ -10,7 +10,7 @@ export function dovetailOutline({width,height,taper}){
 }
 export function assertDovetailVolumeChange({maleBefore,maleAfter,femaleBefore,femaleAfter,width,height,depth,clearance,taper}){
  validateDovetailSpec({width,height,depth,clearance,taper});
- if(![maleBefore,maleAfter,femaleBefore,femaleAfter].every(Number.isFinite)||Math.min(maleBefore,maleAfter,femaleBefore,femaleAfter)<=0)throw Error('Volumen de encastre inválido.');
+ if(![maleBefore,maleAfter,femaleBefore,femaleAfter].every(Number.isFinite)||Math.min(maleBefore,maleAfter,femaleBefore,femaleAfter)<=0)throw Error('Volumen de encaje inválido.');
  const added=maleAfter-maleBefore,removed=femaleBefore-femaleAfter;
  const expected=(width-taper)*height*depth;
  // La cantidad real depende de cuánto intersectan ambas herramientas con las piezas.

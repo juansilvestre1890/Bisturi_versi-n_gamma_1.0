@@ -7,6 +7,6 @@ export function assertRectangularVolumeChange({maleBefore,maleAfter,femaleBefore
   const approximate=width*height*depth;
   const minimum=Math.max(0.01,approximate*0.03);
   const maximum=(width+2*clearance)*(height+2*clearance)*(depth+clearance+2)*1.4;
-  if(added<minimum||removed<minimum||added>maximum||removed>maximum)throw Error('El encastre rectangular no modificó correctamente los volúmenes; se conservaron las piezas originales.');
+  if(added<minimum||removed<minimum||added>maximum||removed>maximum)throw Error('El encaje rectangular no modificó correctamente los volúmenes; se conservaron las piezas originales.');
   return {added,removed,approximate,experimental:true};
 }

@@ -1,4 +1,4 @@
-// Encastres en caras planas de contacto (de Cortador STL).
+// Encajes en caras planas de contacto (de Cortador STL).
 // Busca caras planas coincidentes y opuestas entre dos piezas (las tapas de un
 // corte por plano o de una tapa plana) y coloca:
 //  - «macho»: un pin pegado a una pieza y el agujero en la otra (la más gruesa);
@@ -251,7 +251,7 @@ export const diagnostico = { zonas: null };
 // Igual que anadirEncastres (punto más alejado del borde, hembra en la pieza más
 // gruesa, profundidad limitada por el grosor), pero:
 //  - solo mira las caras que están sobre el plano del corte (rápido en mallas enormes);
-//  - admite de 1 a 4 encastres y centros pedidos por el usuario (se ajustan al
+//  - admite de 1 a 4 encajes y centros pedidos por el usuario (se ajustan al
 //    punto válido más cercano si no caben donde se pidieron);
 //  - no exige que el resto de la malla esté cerrada: solo cambia la tapa del corte;
 //  - los pasadores sueltos salen ya colocados dentro de sus agujeros.
@@ -293,7 +293,7 @@ export function encastresEnCorte(piezas, J, { plano, centros = null, soloUbicar 
   const RA = { m: mA, u: uA, v: vA, d: d0 * s }, to2 = p => [dot(p, uA), dot(p, vA)];
   // Cada tapa se divide en islas (componentes conectadas). Solo se usan las islas sanas:
   // borde cerrado y área de los contornos igual al área de sus triángulos. Así una grieta o
-  // una cáscara superpuesta en otra zona del corte no estropea el encastre.
+  // una cáscara superpuesta en otra zona del corte no estropea el encaje.
   const compsA = islasTapa(piezas[0].sopa, tA, mA, to2), compsB = islasTapa(piezas[1].sopa, tB, mA.map(x => -x), to2);
   if (evitar) { for (const k of evitar[0] || []) if (compsA[k]) compsA[k].ok = false; for (const k of evitar[1] || []) if (compsB[k]) compsB[k].ok = false; }
   const LA = compsA.flatMap(c => c.L), LB = compsB.flatMap(c => c.L);
@@ -377,7 +377,7 @@ export function encastresEnCorte(piezas, J, { plano, centros = null, soloUbicar 
     }
     if (!placed) return { piezas: piezas.map(p => ({ ...p, cambiada: false })), pasadores: [], ubicaciones: [], uniones: 0, sinEspacio: 1, motivo: 'poco-grosor' };
     if (soloUbicar) return { piezas: null, pasadores: [], ubicaciones, uniones: 1, sinEspacio: skipped, normal: mA, faltan: n - placed };
-    // Construcción: solo se rehacen las islas que llevan encastre.
+    // Construcción: solo se rehacen las islas que llevan encaje.
     let fallo = false;
     const salida = piezas.map((pc, i) => {
       const comps = i ? compsB : compsA, hs = holes[i]; if (!hs.length) return { ...pc, cambiada: false };
