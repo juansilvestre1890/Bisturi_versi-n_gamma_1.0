@@ -4,7 +4,7 @@
 // Profundidad, Fondo, + Tramo y «Cortar». La pieza sale maciza y el modelo queda con el hueco exacto.
 // Los puntos se mueven uno a uno: dos toques lo eligen y luego se arrastra. Un dedo gira la vista.
 import { soldar, topologia, orientar } from './nucleo-malla.js?v=2.10';
-import { prepararForma, partesPorForma, cortarConProfundidad } from './separacion-inteligente.js?v=20261204b';
+import { prepararForma, partesPorForma, cortarConProfundidad } from './separacion-inteligente.js?v=20261205a';
 
 export function setupBisturiMagnetico(ctx) {
   const { THREE, camera, renderer, status } = ctx;
@@ -218,7 +218,7 @@ export function setupBisturiMagnetico(ctx) {
       const listo = r => { d.formas = r; res(r); };
       const local = () => { try { listo(partesPorForma(d.m, d.topo)); } catch (e) { console.error(e); res(null); } };
       try {
-        trabajador ??= new Worker(new URL('./separacion-inteligente.js?v=20261204b', import.meta.url), { type: 'module' });
+        trabajador ??= new Worker(new URL('./separacion-inteligente.js?v=20261205a', import.meta.url), { type: 'module' });
         const id = ++idT, pos = Float32Array.from(d.m.pos), tri = Uint32Array.from(d.m.tri), gemela = Int32Array.from(d.topo.gemela);
         const al = ({ data }) => { if (data.id !== id) return; trabajador.removeEventListener('message', al); data.error ? local() : listo(data); };
         trabajador.addEventListener('message', al); trabajador.onerror = () => { trabajador = null; local(); };

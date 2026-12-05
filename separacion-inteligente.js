@@ -1581,6 +1581,10 @@ export function partesPorForma(m, topo) {
     [...borde.keys()].sort((x, y) => ar[x] - ar[y]).forEach(a => { let bb = -1, bm = -1; for (const [b, c] of borde.get(a)) { const rb = raiz(b); if (rb === a) continue; if (c > bm) { bm = c; bb = rb; } } if (bb >= 0) map[a] = bb; });
     for (let f = 0; f < nf; f++) et[f] = raiz(et[f]);
   }
+  // Afinado por bordes hondos: cada pieza se mira con un partido más fino (por pliegues). Si dentro
+  // de ella hay pocas zonas claras (pelo y cara, camiseta bajo la bata, tobillo entre tenis y pantalón,
+  // ojos, manos), se separan; si salen muchos trocitos, la pieza queda como estaba.
+  if (!globalThis.SIN_AFINADO) afinarPorBordes(m, topo, fino, et, tot);
   // numeradas de mayor a menor
   const ar = new Map(); for (let f = 0; f < nf; f++) ar.set(et[f], (ar.get(et[f]) || 0) + A[f]);
   const orden = [...ar.keys()].sort((a, b) => ar.get(b) - ar.get(a)), nuevo = new Map(orden.map((k, i) => [k, i]));
@@ -1588,8 +1592,69 @@ export function partesPorForma(m, topo) {
   return { etiquetas: et, total: orden.length };
 }
 
+function afinarPorBordes(m, topo, fino, et, tot) {
+  const P = m.pos, T = m.tri, nf = T.length / 3, gem = topo.gemela, A = fino.area, h = fino.h;
+  const fe = partirForma(prepararForma(m, topo, .006), 1.6).etiquetas;
+  let nR = 0; for (let f = 0; f < nf; f++) if (fe[f] >= nR) nR = fe[f] + 1;
+  // textura de cada zona: cuánto surco hay por dentro (sin contar el surco de su propio borde)
+  const dB = new Int8Array(nf).fill(-1), cola = [];
+  for (let f = 0; f < nf; f++) for (let k = 0; k < 3; k++) { const g = gem[3 * f + k]; if (g >= 0 && fe[(g / 3) | 0] !== fe[f]) { dB[f] = 0; cola.push(f); break; } }
+  for (let i = 0; i < cola.length; i++) { const f = cola[i]; if (dB[f] >= 4) continue; for (let k = 0; k < 3; k++) { const g = gem[3 * f + k]; if (g < 0) continue; const F = (g / 3) | 0; if (dB[F] < 0 && fe[F] === fe[f]) { dB[F] = dB[f] + 1; cola.push(F); } } }
+  const ar = new Float64Array(nR), ru = new Float64Array(nR), ai = new Float64Array(nR), ri = new Float64Array(nR);
+  for (let f = 0; f < nf; f++) { const e = fe[f], v = Math.max(0, h[f]) * A[f]; ar[e] += A[f]; ru[e] += v; if (dB[f] < 0 || dB[f] >= 4) { ai[e] += A[f]; ri[e] += v; } }
+  for (let e = 0; e < nR; e++) if (ai[e] > ar[e] * .2) ru[e] = ri[e] / ai[e] * ar[e];
+  const rugosa = i => ru[i] / (ar[i] || 1) > .0135, GR = tot * .006, GRUPO = tot * .05;
+  const padre = Int32Array.from({ length: nR }, (_, i) => i), raiz = i => { while (padre[i] !== i) i = padre[i] = padre[padre[i]]; return i; };
+  const A2 = new Float64Array(nR), recal = () => { A2.fill(0); for (let i = 0; i < nR; i++) A2[raiz(i)] += ar[i]; };
+  // fronteras entre zonas: largo y surco medio
+  const Bs = new Map(), fz = new Float64Array(nR * 2);
+  for (let f = 0; f < nf; f++) for (let k = 0; k < 3; k++) {
+    const g = gem[3 * f + k]; if (g < 0) continue; const F = (g / 3) | 0, a = fe[f], b = fe[F]; if (a === b) continue;
+    const va = T[3 * f + k], vb = T[3 * f + (k + 1) % 3], L = Math.hypot(P[3 * va] - P[3 * vb], P[3 * va + 1] - P[3 * vb + 1], P[3 * va + 2] - P[3 * vb + 2]), hh = Math.max(h[f], h[F]) * L;
+    fz[2 * a] += hh; fz[2 * a + 1] += L; if (a > b) continue;
+    const key = a * nR + b; let e = Bs.get(key); if (!e) Bs.set(key, e = [0, 0, a, b]); e[0] += hh; e[1] += L;
+  }
+  const une = (a, b) => { const ra = raiz(a), rb = raiz(b); if (ra !== rb) padre[rb] = ra; };
+  // 1) mechones: zonas rugosas medianas vecinas se unen
+  for (const [, , a, b] of Bs.values()) if (rugosa(a) && rugosa(b) && ar[a] >= GR && ar[b] >= GR) une(a, b);
+  // 2) trocitos rugosos se suman a un grupo rugoso grande vecino
+  for (let v = 0; v < 6; v++) { recal(); let c = 0;
+    for (const [, , a, b] of Bs.values()) for (const [x, y] of [[a, b], [b, a]]) { const rx = raiz(x), ry = raiz(y); if (rx === ry) continue;
+      if (rugosa(x) && ar[x] < GR && A2[rx] < GR && A2[ry] >= GRUPO && rugosa(y)) { padre[rx] = ry; A2[ry] += A2[rx]; A2[rx] = 0; c++; } }
+    if (!c) break; }
+  // 2b) una zona chica rodeada en su mayoría por el pelo (un rizo, un mechón liso) pasa al pelo
+  { recal(); const bordeCon = new Map(), per = new Float64Array(nR);
+    for (const [, L, a, b] of Bs.values()) { const ra = raiz(a), rb = raiz(b); if (ra === rb) continue; per[ra] += L; per[rb] += L;
+      for (const [x, y] of [[ra, rb], [rb, ra]]) { const k = x * nR + y; bordeCon.set(k, (bordeCon.get(k) || 0) + L); } }
+    const rugG = new Float64Array(nR), arG = new Float64Array(nR); for (let i = 0; i < nR; i++) { rugG[raiz(i)] += ru[i]; arG[raiz(i)] += ar[i]; }
+    for (const [k, L] of bordeCon) { const x = Math.floor(k / nR), y = k - x * nR; if (raiz(x) !== x || raiz(y) !== y) continue;
+      if (A2[x] < GR && A2[y] >= GRUPO && rugG[y] / arG[y] > .0135 && L >= .5 * per[x]) { padre[x] = y; A2[y] += A2[x]; A2[x] = 0; } } }
+  // 3) dos zonas chicas vecinas con una frontera más débil que el resto de sus bordes se unen
+  recal();
+  for (const [s0, L0, a, b] of Bs.values()) { const ra = raiz(a), rb = raiz(b); if (ra === rb || A2[ra] >= GR || A2[rb] >= GR) continue;
+    const fa = (fz[2 * a] - s0) / Math.max(1e-12, fz[2 * a + 1] - L0), fb = (fz[2 * b] - s0) / Math.max(1e-12, fz[2 * b + 1] - L0);
+    if (s0 / L0 < .85 * Math.min(fa, fb)) { padre[rb] = ra; A2[ra] += A2[rb]; A2[rb] = 0; } }
+  // 4) zonas diminutas, a la vecina con la que comparten más borde
+  for (let v = 0; v < 30; v++) { recal(); const mejor = new Map();
+    for (const [, L, a, b] of Bs.values()) { const ra = raiz(a), rb = raiz(b); if (ra === rb) continue; for (const [x, y] of [[ra, rb], [rb, ra]]) { if (A2[x] >= tot * .0008) continue; const e = mejor.get(x); if (!e || L > e[1]) mejor.set(x, [y, L]); } }
+    if (!mejor.size) break; for (const x of [...mejor.keys()].sort((p, q) => A2[p] - A2[q])) une(mejor.get(x)[0], x); }
+  // 5) cada pieza se parte en sus zonas solo si son pocas y la cubren casi entera
+  const ne = new Int32Array(nf); for (let f = 0; f < nf; f++) ne[f] = raiz(fe[f]);
+  const porPieza = new Map(), areaP = new Map();
+  for (let f = 0; f < nf; f++) { const p = et[f]; areaP.set(p, (areaP.get(p) || 0) + A[f]); let mm = porPieza.get(p); if (!mm) porPieza.set(p, mm = new Map()); mm.set(ne[f], (mm.get(ne[f]) || 0) + A[f]); }
+  let sig = 0; for (let f = 0; f < nf; f++) if (et[f] >= sig) sig = et[f] + 1;
+  const nueva = new Map();
+  for (const [p, mm] of porPieza) {
+    const zonas = [...mm].filter(([, a]) => a >= tot * .002).sort((x, y) => y[1] - x[1]);
+    const cubre = zonas.reduce((s2, [, a]) => s2 + a, 0) / areaP.get(p);
+    if (zonas.length < 2 || zonas.length > 6 || cubre < .97) continue;
+    zonas.forEach(([z], i) => { if (i) nueva.set(p * 0 + z + ':' + p, sig++); });
+  }
+  for (let f = 0; f < nf; f++) { const k = ne[f] + ':' + et[f], n2 = nueva.get(k); if (n2 !== undefined) et[f] = n2; }
+}
+
 // Parte barata (se repite al mover «Detalle»): une regiones hasta dejar solo las fronteras claras.
-export function partirForma(prep, detalle = .8) {
+export function partirForma(prep, detalle = .8, { cuello = .3, cuelloMin = 0 } = {}) {
   const { m, gem, area, h, n } = prep, P = m.pos, T = m.tri, nf = T.length / 3, et = Int32Array.from(prep.et);
   // 2) Grafo de regiones: área de cada una y, por cada par vecino, la «fuerza» de su frontera
   //    (pliegue medio a lo largo de las aristas que comparten, pesado por longitud).
@@ -1615,7 +1680,7 @@ export function partirForma(prep, detalle = .8) {
   // coste de unir: primero las regiones diminutas, luego las fronteras más débiles
   // Las piezas reales se unen por «cuellos»: fronteras cortas comparadas con el tamaño de la pieza.
   // Una frontera larga (por ejemplo, una costura que parte el cuerpo en dos mitades) se considera débil.
-  const fuerzaDe = (a, b, e) => { const c = e[1] / Math.sqrt(Math.min(A[a], A[b])); return e[0] / e[1] / (1 + .3 * Math.max(0, c - 2)); };
+  const fuerzaDe = (a, b, e) => { const mn = Math.min(A[a], A[b]), c = e[1] / Math.sqrt(mn); return e[0] / e[1] / (mn < total * cuelloMin ? 1 : 1 + cuello * Math.max(0, c - 2)); };
   const valor = (a, b, e) => fuerzaDe(a, b, e) - (Math.min(A[a], A[b]) < minima ? 10 : 0);
   for (let a = 0; a < n; a++) for (const [b, e] of vecinos[a]) if (a < b) push([valor(a, b, e), a, b, 0, 0]);
   let vivas = n;
