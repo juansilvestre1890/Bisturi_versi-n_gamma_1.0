@@ -458,3 +458,15 @@ body.demo-oculta #separador{display:none!important}
 .capa-cotas{position:absolute;left:0;top:0;pointer-events:none;z-index:35;overflow:visible}
 .capa-cotas text{font:700 14px system-ui,-apple-system,"Segoe UI",sans-serif;paint-order:stroke;stroke:#071631;stroke-width:3.5px;stroke-linejoin:round;dominant-baseline:auto}
 .capa-cotas line,.capa-cotas polyline{stroke-linecap:round}
+
+/* Bisturí booleano: iconos con los colores de la app (contorno claro, relleno azul; los colores van en los símbolos) */
+.ico-bool{width:30px;height:30px;flex:none;display:block;overflow:visible}
+.bool-ops{display:flex;gap:6px;flex-wrap:wrap}
+.rueda-barra .bool-op{display:flex;align-items:center;gap:6px;padding:4px 10px}
+.rueda-barra .bool-op .ico-bool{width:26px;height:26px}
+.rueda-barra .bool-op.activa{background:var(--acento);border-color:var(--acento2);color:#fff;--fondo-bist:var(--acento);--relleno-bool:var(--texto)}
+.piece.unir-marcada.unir-corte{outline-color:var(--rojo)}
+.piece.unir-marcada.unir-base{outline-color:var(--acento2)}
+.unidad-botones{display:flex;gap:6px;margin-top:4px}
+.unidad-botones button{flex:1;min-width:0}
+.unidad-botones button.activa{background:var(--acento);border-color:var(--acento2);color:#fff}

@@ -370,8 +370,11 @@ export function encastresEnCorte(piezas, J, { plano, centros = null, soloUbicar 
         ubicaciones.push({ centro: c3, hembra: 'ambas', profundidad: [hi, hj], movido: c.movido || 0, islas: [c.ia, c.ib] }); placed++;
       } else {
         const femA = ti >= tj, hf = Math.min(J.profundidad, (femA ? ti : tj) - WALL), hb = hf - 0.5; if (hb < 2) { skipped++; continue; }
-        holes[femA ? 0 : 1].push({ c2: c.p, r: rp, h: hf, kind: 'pocket', isla: femA ? c.ia : c.ib });
-        holes[femA ? 1 : 0].push({ c2: c.p, r: J.d / 2, h: hb, kind: 'boss', isla: femA ? c.ib : c.ia });
+        // J.agujero = { ri, rp, desde }: agujero redondo en el centro del macho y, en la hembra, un cilindro
+        // que sube desde el fondo hasta «desde» mm de la cara y entra en ese agujero.
+        const ag = J.agujero && J.agujero.ri > 0 && J.agujero.ri < J.d / 2 ? J.agujero : null, conPoste = ag && ag.rp > 0 && hf - ag.desde > 1;
+        holes[femA ? 0 : 1].push({ c2: c.p, r: rp, h: hf, kind: 'pocket', isla: femA ? c.ia : c.ib, poste: conPoste ? { r: ag.rp, desde: ag.desde } : null });
+        holes[femA ? 1 : 0].push({ c2: c.p, r: J.d / 2, h: hb, kind: 'boss', isla: femA ? c.ib : c.ia, hueco: ag ? { r: ag.ri } : null });
         ubicaciones.push({ centro: c3, hembra: femA ? 0 : 1, profundidad: [hf, hb], movido: c.movido || 0, islas: [c.ia, c.ib] }); placed++;
       }
     }
@@ -399,9 +402,17 @@ export function encastresEnCorte(piezas, J, { plano, centros = null, soloUbicar 
         for (const c of circ) {
           const h = c.h, nn = c.p3.length, dir = h.kind === 'pocket' ? -1 : 1, center = add(add(mA.map(x => x * RA.d), uA, h.c2[0]), vA, h.c2[1]);
           const end = c.p3.map(p => add(p, m, dir * h.h)), ce = add(center, m, dir * h.h);
+          // anillo interior (agujero del macho o cilindro de la hembra) a una altura t sobre la cara
+          const centro = h.hueco || h.poste, anillo = (rr, t) => Array.from({ length: nn }, (_, q) => { const a = (q / nn) * Math.PI * 2; return add(add(add(mA.map(x => x * RA.d), uA, h.c2[0] + rr * Math.cos(a)), vA, h.c2[1] + rr * Math.sin(a)), m, t); });
+          const inA = centro ? anillo(centro.r, dir * h.h) : null, tB = h.hueco ? 0 : centro ? -centro.desde : 0, inB = centro ? anillo(centro.r, tB) : null, cB = add(center, m, tB);
           for (let q = 0; q < nn; q++) {
             const a = c.p3[q], b = c.p3[(q + 1) % nn], a2 = end[q], b2 = end[(q + 1) % nn], radial = nrm(sub(a, center)), wdir = h.kind === 'pocket' ? radial.map(x => -x) : radial;
-            pushOriented(P, a, b, b2, wdir); pushOriented(P, a, b2, a2, wdir); pushOriented(P, ce, a2, b2, m);
+            pushOriented(P, a, b, b2, wdir); pushOriented(P, a, b2, a2, wdir);
+            if (!centro) { pushOriented(P, ce, a2, b2, m); continue; }
+            const i1 = inA[q], i2 = inA[(q + 1) % nn], j1 = inB[q], j2 = inB[(q + 1) % nn], rin = h.hueco ? radial.map(x => -x) : radial;
+            pushOriented(P, a2, b2, i2, m); pushOriented(P, a2, i2, i1, m); // cabeza o fondo con el hueco
+            pushOriented(P, i1, i2, j2, rin); pushOriented(P, i1, j2, j1, rin); // pared del agujero o del cilindro
+            pushOriented(P, cB, j1, j2, m); // fondo del agujero o tapa del cilindro
           }
         }
         for (let q = n1; q < P.length; q += 9) C.push(cnew);

@@ -47,9 +47,10 @@ function crearPaneles() {
   // Encajes en modo sencillo: tipo, cantidad, tamaño y un botón. Lo demás va en «Más opciones».
   {
     const f = almacen.querySelector('.connector-form'), lab = id => $(id).closest('label');
-    // Tipos: cilindro (pin en una pieza y agujero en la otra), rectangular y cola de milano.
-    const nombres = { circular: 'Cilindro', rectangular: 'Rectangular', dovetail: 'Cola de milano', rosca: 'Rosca (objetos cilíndricos)' };
-    const sel = $('pegShape'); sel.querySelector('[value="alignment"]')?.remove();
+    // Tipos: cilindro (pin en una pieza y agujero en la otra), rectangular, cola de milano, rosca y pin suelto
+    // (agujero en las dos piezas y un pin aparte que se imprime solo).
+    const nombres = { circular: 'Cilindro', rectangular: 'Rectangular', dovetail: 'Cola de milano', rosca: 'Rosca (objetos cilíndricos)', alignment: 'Pin suelto (agujero en las dos piezas)' };
+    const sel = $('pegShape');
     for (const o of sel.options) o.textContent = nombres[o.value] || o.textContent;
     sel.prepend(sel.querySelector('[value="circular"]')); sel.value = 'circular'; sel.dispatchEvent(new Event('change'));
     lab('pegShape').firstChild.textContent = 'Tipo';
@@ -58,7 +59,7 @@ function crearPaneles() {
     const aplicar = $('pegApplyBtn'); aplicar.textContent = 'Agregar encaje'; aplicar.className = 'full';
     const mas = document.createElement('details'); mas.id = 'pegAvanzado'; mas.className = 'peg-avanzado';
     const res = document.createElement('summary'); res.textContent = 'Más opciones'; mas.append(res);
-    mas.append($('pegDiameterLabel'), $('rectFields'), $('dovetailFields'), lab('pegDepth'), lab('pegClearance'), lab('pegMinWall'), lab('pegSpacing'), lab('pegOffsetU'), lab('pegOffsetV'), $('pegPreviewBtn'), $('pegTouchBtn'), $('pegResetBtn'), $('pegPreviewInfo'));
+    mas.append($('pegDiameterLabel'), $('rectFields'), $('dovetailFields'), lab('pegAgujero'), lab('pegDepth'), lab('pegClearance'), lab('pegMinWall'), lab('pegSpacing'), lab('pegOffsetU'), lab('pegOffsetV'), $('pegPreviewBtn'), $('pegTouchBtn'), $('pegResetBtn'), $('pegPreviewInfo'));
     mas.addEventListener('toggle', () => { inp.disabled = mas.open; tam.classList.toggle('apagado', mas.open); });
     const cantidad = lab('pegCount');
     f.replaceChildren(lab('pegShape'), cantidad, tam, aplicar, mas);
@@ -70,6 +71,7 @@ function crearPaneles() {
   $('bedViewSlot')?.replaceWith($('viewBed3D'));
   paneles.piezas = { titulo: 'Gestionar piezas', nodos: [
     grupo('Pieza seleccionada', [boton('Eliminar pieza', () => api()?.eliminarPieza(), 'secondary full eliminar-pieza')], 'Se puede recuperar con Deshacer. En computadora también funciona la tecla Supr.'),
+    grupo('Soporte para pintar', [boton('Agregar soporte para pintar', () => { cerrar?.(); api()?.soportePintar(); }, 'secondary full')], 'Toca después el punto de la pieza: sale un cilindro (diámetro y longitud a tu gusto) para sujetarla mientras la pintas. Lleva una muesca junto a la pieza para quitarlo fácil. Puedes poner varios.'),
     grupo('Placa de relleno', [boton('Placa de relleno', () => { cerrar?.(); api()?.rellenarRueda(); }, 'secondary full')], 'Toca después el borde que rodea el hueco (neumático, llanta, marco cuadrado…): se agrega una placa fina con la forma del hueco que tapa rayos, rejas o partes muy finas para que se puedan imprimir.'),
     grupo(null, seccion('Camas de impresión', almacen.querySelector('aside.right'))),
     grupo(null, seccion('Posición y giro', almacen.querySelector('aside.right')))
@@ -77,7 +79,7 @@ function crearPaneles() {
   paneles.exportar = { titulo: 'Exportar piezas', nodos: [grupo(null, seccion('Exportación', almacen.querySelector('aside.right')))] };
   paneles.proyecto = { titulo: 'Proyecto', nodos: [
     grupo('Datos del proyecto', [etiqueta('projectName'), $('newBtn'), $('openBtn')]),
-    grupo('Tamaño y boquilla', [etiqueta('height'), $('scaleBtn'), etiqueta('nozzle')]),
+    grupo('Tamaño y boquilla', [etiqueta('unidad'), etiqueta('height'), $('scaleBtn'), etiqueta('nozzle')]),
     grupo('Modelos de ejemplo', [$('demoBtn'), $('demoMushroomBtn'), $('demoSnowmanBtn'), $('demoCactusBtn'), $('demoRocketBtn'), $('demoPebbleBtn')])
   ] };
   // Cada panel tiene su contenedor propio para no mover nodos al abrir/cerrar.
@@ -343,7 +345,7 @@ function montar() {
   const NOMBRES = [
     ['vCortePlano', 'Corte por plano'], ['vBisturi', 'Bisturí'], ['vBisturiLibre', 'Bisturí libre'],
     ['vBisturiMagnetico', 'Bisturí magnético'], ['vBisturiCurvo', 'Bisturí curvo'], ['vBisturiCuna', 'Bisturí cuña'], ['hInteligente', 'Separación inteligente'],
-    ['hSeleccion', 'Selección (Pincel)'], ['hEncastres', 'Encajes 3D'], ['vUnir', 'Unir piezas'],
+    ['hSeleccion', 'Selección (Pincel)'], ['hEncastres', 'Encajes 3D'], ['vUnir', 'Bisturí booleano'],
     ['vExplosion', 'Explosión'], ['vMover', 'Mover'], ['vRotar', 'Girar'], ['vEscalar', 'Escalar'],
     ['vSeleccionar', 'Seleccionar']
   ];
@@ -534,6 +536,8 @@ function montar() {
     api()?.setView(b.dataset.vista);
     document.querySelectorAll('[data-vista]').forEach(x => x.classList.toggle('activa', x === b));
   });
+  // La app avisa cuando la vista cambia sola (por ejemplo, al girar en una vista fija pasa a «Vista libre»).
+  window.addEventListener('bisturi-vista', e => document.querySelectorAll('[data-vista]').forEach(x => x.classList.toggle('activa', x.dataset.vista === e.detail)));
 
   // Acciones del panel de piezas.
   $('aQuitarEncastre').onclick = () => api()?.quitarEncastre();

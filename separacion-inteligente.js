@@ -1113,16 +1113,18 @@ export function setupSeparacionInteligente(ctx) {
       trabajadorForma ??= new Worker(new URL(import.meta.url), { type: 'module' });
       const id = ++idForma, pos = Float32Array.from(m.pos), tri = Uint32Array.from(m.tri), gemela = Int32Array.from(topo.gemela);
       return new Promise(res => {
-        const al = ({ data }) => { if (data.id !== id) return; trabajadorForma.removeEventListener('message', al); res(data.error ? null : data); };
-        trabajadorForma.addEventListener('message', al);
-        trabajadorForma.onerror = () => { trabajadorForma = null; try { res(partesPorForma(m, topo)); } catch { res(null); } };
-        trabajadorForma.postMessage({ tipo: 'partesForma', id, pos, tri, gemela }, [pos.buffer, tri.buffer, gemela.buffer]);
+        const w = trabajadorForma, al = ({ data }) => { if (data.id !== id) return; w.removeEventListener('message', al);
+          // (memoria: el trabajador se cierra al terminar, así el navegador recupera enseguida todo lo que usó)
+          if (trabajadorForma === w) trabajadorForma = null; w.terminate(); res(data.error ? null : data); };
+        w.addEventListener('message', al);
+        w.onerror = () => { if (trabajadorForma === w) trabajadorForma = null; w.terminate(); try { res(partesPorForma(m, topo)); } catch { res(null); } };
+        w.postMessage({ tipo: 'partesForma', id, pos, tri, gemela }, [pos.buffer, tri.buffer, gemela.buffer]);
       }).then(fin);
     } catch (e) { try { return Promise.resolve(fin(partesPorForma(m, topo))); } catch { return Promise.resolve(fin(null)); } }
   }
   function iniciar(objetivo = null, her = null) {
     if (estado && !her) { salir(); return; }
-    if (turnoForma && !her && buscandoForma) { turnoForma++; buscandoForma = false; ctx.espera?.(false); $('hInteligente')?.classList.remove('activo'); status('Separación inteligente cancelada.'); return; }
+    if (turnoForma && !her && buscandoForma) { turnoForma++; buscandoForma = false; trabajadorForma?.terminate(); trabajadorForma = null; ctx.espera?.(false); $('hInteligente')?.classList.remove('activo'); status('Separación inteligente cancelada.'); return; }
     if ((ctx.ocupadoSinVista || ctx.busy)()) return status('Vuelve a la vista ensamblada para usar la Separación inteligente.');
     if (eligiendo) { eligiendo = false; $('hInteligente')?.classList.remove('activo'); status('Separación inteligente cancelada.'); return; }
     const visibles = ctx.meshes.filter(x => x.visible && !x.userData.bisturiAlignmentPin);
@@ -1417,55 +1419,86 @@ export function segmentarForma(m, topo, { detalle = .8, escala = .012 } = {}) {
 }
 
 // Parte cara (se hace una vez por modelo): mide los pliegues y arma las cuencas.
-export function prepararForma(m, topo, escala = .012) {
-  const P = m.pos, T = m.tri, nv = P.length / 3, nf = T.length / 3, gem = topo.gemela;
-  // vecinos de cada vértice (CSR)
-  const grado = new Int32Array(nv + 1);
-  for (let i = 0; i < T.length; i++) grado[T[i] + 1] += 2;
-  for (let v = 0; v < nv; v++) grado[v + 1] += grado[v];
-  const vec = new Int32Array(grado[nv]), lleno = grado.slice(0, nv);
-  for (let f = 0; f < nf; f++) for (let k = 0; k < 3; k++) {
-    const a = T[3 * f + k], b = T[3 * f + (k + 1) % 3];
-    vec[lleno[a]++] = b; vec[lleno[b]++] = a; // repetidos: no importa para promediar
+// Caras de cada vértice (ver prepararForma). Se calcula una vez y sirve para todas las escalas.
+export function caraPorVertice(T, nv) {
+  const nf = T.length / 3, rep = f => { const a = T[3 * f], b = T[3 * f + 1], c = T[3 * f + 2]; return a === b || b === c || a === c; };
+  const ini = new Int32Array(nv + 1);
+  for (let f = 0; f < nf; f++) { if (rep(f)) { const a = T[3 * f], b = T[3 * f + 1], c = T[3 * f + 2]; ini[a + 1]++; if (b !== a) ini[b + 1]++; if (c !== a && c !== b) ini[c + 1]++; } else { ini[T[3 * f] + 1]++; ini[T[3 * f + 1] + 1]++; ini[T[3 * f + 2] + 1]++; } }
+  for (let v = 0; v < nv; v++) ini[v + 1] += ini[v];
+  const inc = new Int32Array(ini[nv]), lleno = ini.slice(0, nv);
+  for (let f = 0; f < nf; f++) {
+    if (rep(f)) { const a = T[3 * f], b = T[3 * f + 1], c = T[3 * f + 2], x = -(f + 1); inc[lleno[a]++] = x; if (b !== a) inc[lleno[b]++] = x; if (c !== a && c !== b) inc[lleno[c]++] = x; }
+    else for (let j = 0; j < 3; j++) inc[lleno[T[3 * f + j]]++] = 3 * f + j;
   }
-  // normales por vértice (ponderadas por área) y área por cara
-  const N = new Float32Array(nv * 3), area = new Float64Array(nf);
+  return { ini, inc };
+}
+
+export function prepararForma(m, topo, escala = .012, vecindad = null) {
+  const P = m.pos, T = m.tri, nv = P.length / 3, nf = T.length / 3, gem = topo.gemela;
+  // caras de cada vértice (CSR): se guarda la esquina (3·cara + posición) y de ahí salen los dos
+  // vecinos; ocupa la mitad que guardar la lista de vecinos y suma en el mismo orden.
+  // (Las caras con un vértice repetido se guardan como −(cara+1) y se recorren como antes.)
+  const { ini, inc } = vecindad ||= caraPorVertice(T, nv);
+  // área por cara y caja del modelo (las normales se calculan después de la difusión, para no tener
+  // las dos cosas en memoria a la vez)
+  const area = new Float64Array(nf);
   let minx = Infinity, miny = Infinity, minz = Infinity, maxx = -Infinity, maxy = -Infinity, maxz = -Infinity, sumaArista = 0;
   for (let f = 0; f < nf; f++) {
     const a = 3 * T[3 * f], b = 3 * T[3 * f + 1], c = 3 * T[3 * f + 2];
     const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
     area[f] = Math.hypot(nx, ny, nz) / 2; sumaArista += Math.hypot(ux, uy, uz);
-    for (const o of [a, b, c]) { N[o] += nx; N[o + 1] += ny; N[o + 2] += nz; }
   }
   for (let v = 0; v < nv; v++) {
-    const o = 3 * v, l = Math.hypot(N[o], N[o + 1], N[o + 2]) || 1; N[o] /= l; N[o + 1] /= l; N[o + 2] /= l;
+    const o = 3 * v;
     if (P[o] < minx) minx = P[o]; if (P[o] > maxx) maxx = P[o]; if (P[o + 1] < miny) miny = P[o + 1]; if (P[o + 1] > maxy) maxy = P[o + 1]; if (P[o + 2] < minz) minz = P[o + 2]; if (P[o + 2] > maxz) maxz = P[o + 2];
   }
   const diag = Math.hypot(maxx - minx, maxy - miny, maxz - minz) || 1, arista = sumaArista / nf;
   // Suavizado por difusión: tras k pasadas, cada punto «ve» la forma a un radio ≈ arista·√k.
   const radio = escala * diag;
   const pasadas = Math.max(8, Math.min(220, Math.round((radio / arista) ** 2)));
-  let S = Float32Array.from(P), S2 = new Float32Array(P.length);
+  let S = new Float32Array(P), S2 = new Float32Array(P.length);
   for (let it = 0; it < pasadas; it++) {
     for (let v = 0; v < nv; v++) {
-      let x = 0, y = 0, z = 0; const i0 = grado[v], i1 = grado[v + 1], n = i1 - i0;
-      for (let i = i0; i < i1; i++) { const o = 3 * vec[i]; x += S[o]; y += S[o + 1]; z += S[o + 2]; }
+      let x = 0, y = 0, z = 0, n = 0; const i1 = ini[v + 1];
+      for (let i = ini[v]; i < i1; i++) {
+        const c = inc[i];
+        if (c >= 0) { // esquina normal: dos vecinos, en el orden de siempre
+          const b3 = c - c % 3, j = c - b3;
+          const p = 3 * T[j === 1 ? b3 : b3 + 1], q = 3 * T[j === 2 ? b3 : b3 + 2];
+          x += S[p]; y += S[p + 1]; z += S[p + 2]; x += S[q]; y += S[q + 1]; z += S[q + 2]; n += 2;
+        } else { const b3 = -3 * (c + 1);
+          for (let k = 0; k < 3; k++) { const a = T[b3 + k], b = T[b3 + (k + 1) % 3];
+            if (a === v) { const o = 3 * b; x += S[o]; y += S[o + 1]; z += S[o + 2]; n++; }
+            if (b === v) { const o = 3 * a; x += S[o]; y += S[o + 1]; z += S[o + 2]; n++; } } }
+      }
       const o = 3 * v; S2[o] = n ? x / n : S[o]; S2[o + 1] = n ? y / n : S[o + 1]; S2[o + 2] = n ? z / n : S[o + 2];
     }
     const t = S; S = S2; S2 = t;
   }
+  // normales por vértice (ponderadas por área), en la tabla que dejó libre la difusión
+  let N = S2.fill(0); S2 = null;
+  for (let f = 0; f < nf; f++) {
+    const a = 3 * T[3 * f], b = 3 * T[3 * f + 1], c = 3 * T[3 * f + 2];
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    for (const o of [a, b, c]) { N[o] += nx; N[o + 1] += ny; N[o + 2] += nz; }
+  }
+  for (let v = 0; v < nv; v++) { const o = 3 * v, l = Math.hypot(N[o], N[o + 1], N[o + 2]) || 1; N[o] /= l; N[o + 1] /= l; N[o + 2] /= l; }
   // Pliegue hacia dentro: la superficie suavizada queda «por fuera» del punto.
-  const cv = new Float32Array(nv);
+  let cv = new Float32Array(nv);
   for (let v = 0; v < nv; v++) { const o = 3 * v; cv[v] = ((S[o] - P[o]) * N[o] + (S[o + 1] - P[o + 1]) * N[o + 1] + (S[o + 2] - P[o + 2]) * N[o + 2]) / radio; }
+  S = null; N = null;
   const cf = new Float32Array(nf);
   for (let f = 0; f < nf; f++) cf[f] = (cv[T[3 * f]] + cv[T[3 * f + 1]] + cv[T[3 * f + 2]]) / 3;
+  cv = null;
   // Altura = pliegue, suavizado un poco entre caras vecinas para quitar ruido.
   let h = cf, h2 = new Float32Array(nf);
   for (let it = 0; it < 3; it++) {
     for (let f = 0; f < nf; f++) { let s = h[f], c = 1; for (let k = 0; k < 3; k++) { const g = gem[3 * f + k]; if (g >= 0) { s += h[(g / 3) | 0]; c++; } } h2[f] = s / c; }
-    const t = h; h = h2; h2 = t === cf ? new Float32Array(nf) : t;
+    const t = h; h = h2; h2 = t; // («cf» ya no hace falta después de la primera vuelta: se reutiliza)
   }
+  h2 = null;
   // 1) Cuencas («watershed»): se inunda desde los puntos más convexos; donde se encuentran dos cuencas
   //    queda una frontera. Da muchas regiones pequeñas.
   const orden = new Uint32Array(nf); for (let f = 0; f < nf; f++) orden[f] = f;
@@ -1486,26 +1519,31 @@ export function prepararForma(m, topo, escala = .012) {
 // Devuelve { etiquetas (0 = la mayor), total }.
 export function partesPorForma(m, topo) {
   const P = m.pos, T = m.tri, nf = T.length / 3, gem = topo.gemela;
-  const fino = prepararForma(m, topo, .004), A = fino.area; let tot = 0, sumA = 0;
+  const vecindad = caraPorVertice(T, P.length / 3); // una sola vez para las tres escalas
+  const { area: A, h: hFino } = prepararForma(m, topo, .004, vecindad), fino = { area: A, h: hFino }; let tot = 0, sumA = 0;
   for (let f = 0; f < nf; f++) { tot += A[f]; const a = 3 * T[3 * f], b = 3 * T[3 * f + 1]; sumA += Math.hypot(P[a] - P[b], P[a + 1] - P[b + 1], P[a + 2] - P[b + 2]); }
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
   for (let i = 0; i < P.length; i += 3) { x0 = Math.min(x0, P[i]); x1 = Math.max(x1, P[i]); y0 = Math.min(y0, P[i + 1]); y1 = Math.max(y1, P[i + 1]); z0 = Math.min(z0, P[i + 2]); z1 = Math.max(z1, P[i + 2]); }
   const diag = Math.hypot(x1 - x0, y1 - y0, z1 - z0) || 1, arista = sumA / nf || diag / 100;
   // rugosidad: cuánto se pliega la superficie a escala fina, promediado en la vecindad
   const pasadas = Math.max(20, Math.min(600, Math.round((.042 * diag / arista) ** 2)));
+  // (memoria: todo el trabajo intermedio vive dentro de esta función y se suelta al terminar,
+  //  antes del afinado, que vuelve a necesitar memoria)
+  const et = (() => {
   let r = new Float32Array(nf), r2 = new Float32Array(nf);
   for (let f = 0; f < nf; f++) r[f] = Math.abs(fino.h[f]);
   for (let it = 0; it < pasadas; it++) {
     for (let f = 0; f < nf; f++) { let s = r[f], c = 1; for (let k = 0; k < 3; k++) { const g = gem[3 * f + k]; if (g >= 0) { s += r[(g / 3) | 0]; c++; } } r2[f] = s / c; }
     const t = r; r = r2; r2 = t;
   }
+  r2 = null;
   // umbral entre liso y rugoso (Otsu, por área)
   let mx = 0; for (let f = 0; f < nf; f++) if (r[f] > mx) mx = r[f];
   const B = 256, hist = new Float64Array(B); for (let f = 0; f < nf; f++) hist[Math.min(B - 1, (r[f] / (mx || 1) * B) | 0)] += A[f];
   let mejor = 0, bt = 0, w0 = 0, s0 = 0, st = 0; for (let b = 0; b < B; b++) st += b * hist[b];
   for (let b = 0; b < B; b++) { w0 += hist[b]; s0 += b * hist[b]; const w1 = tot - w0; if (!w0 || !w1) continue; const v = w0 * w1 * (s0 / w0 - (st - s0) / w1) ** 2; if (v > mejor) { mejor = v; bt = b; } }
   const um = (bt + .5) / B * mx, R = new Uint8Array(nf); for (let f = 0; f < nf; f++) R[f] = r[f] > um ? 1 : 0;
-  const E = partirForma(prepararForma(m, topo, .012), .5).etiquetas;
+  const E = partirForma(prepararForma(m, topo, .012, vecindad), .5, { unaVez: true }).etiquetas;
   // manchas pequeñas de liso/rugoso dentro de cada región: se voltean
   const pila = [];
   for (let v = 0; v < 3; v++) {
@@ -1581,10 +1619,12 @@ export function partesPorForma(m, topo) {
     [...borde.keys()].sort((x, y) => ar[x] - ar[y]).forEach(a => { let bb = -1, bm = -1; for (const [b, c] of borde.get(a)) { const rb = raiz(b); if (rb === a) continue; if (c > bm) { bm = c; bb = rb; } } if (bb >= 0) map[a] = bb; });
     for (let f = 0; f < nf; f++) et[f] = raiz(et[f]);
   }
+  return et;
+  })();
   // Afinado por bordes hondos: cada pieza se mira con un partido más fino (por pliegues). Si dentro
   // de ella hay pocas zonas claras (pelo y cara, camiseta bajo la bata, tobillo entre tenis y pantalón,
   // ojos, manos), se separan; si salen muchos trocitos, la pieza queda como estaba.
-  if (!globalThis.SIN_AFINADO) afinarPorBordes(m, topo, fino, et, tot);
+  if (!globalThis.SIN_AFINADO) afinarPorBordes(m, topo, fino, et, tot, vecindad);
   // numeradas de mayor a menor
   const ar = new Map(); for (let f = 0; f < nf; f++) ar.set(et[f], (ar.get(et[f]) || 0) + A[f]);
   const orden = [...ar.keys()].sort((a, b) => ar.get(b) - ar.get(a)), nuevo = new Map(orden.map((k, i) => [k, i]));
@@ -1592,9 +1632,9 @@ export function partesPorForma(m, topo) {
   return { etiquetas: et, total: orden.length };
 }
 
-function afinarPorBordes(m, topo, fino, et, tot) {
+function afinarPorBordes(m, topo, fino, et, tot, vecindad = null) {
   const P = m.pos, T = m.tri, nf = T.length / 3, gem = topo.gemela, A = fino.area, h = fino.h;
-  const fe = partirForma(prepararForma(m, topo, .006), 1.6).etiquetas;
+  const fe = partirForma(prepararForma(m, topo, .006, vecindad), 1.6, { unaVez: true }).etiquetas;
   let nR = 0; for (let f = 0; f < nf; f++) if (fe[f] >= nR) nR = fe[f] + 1;
   // textura de cada zona: cuánto surco hay por dentro (sin contar el surco de su propio borde)
   const dB = new Int8Array(nf).fill(-1), cola = [];
@@ -1654,8 +1694,8 @@ function afinarPorBordes(m, topo, fino, et, tot) {
 }
 
 // Parte barata (se repite al mover «Detalle»): une regiones hasta dejar solo las fronteras claras.
-export function partirForma(prep, detalle = .8, { cuello = .3, cuelloMin = 0 } = {}) {
-  const { m, gem, area, h, n } = prep, P = m.pos, T = m.tri, nf = T.length / 3, et = Int32Array.from(prep.et);
+export function partirForma(prep, detalle = .8, { cuello = .3, cuelloMin = 0, unaVez = false } = {}) {
+  const { m, gem, area, h, n } = prep, P = m.pos, T = m.tri, nf = T.length / 3, et = unaVez ? prep.et : Int32Array.from(prep.et);
   // 2) Grafo de regiones: área de cada una y, por cada par vecino, la «fuerza» de su frontera
   //    (pliegue medio a lo largo de las aristas que comparten, pesado por longitud).
   const A = new Float64Array(n); let total = 0; for (let f = 0; f < nf; f++) { A[et[f]] += area[f]; total += area[f]; }

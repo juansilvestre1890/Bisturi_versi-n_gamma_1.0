@@ -11,7 +11,7 @@ export function accelerateSurfaceMeshes(meshes){
   const geometry=mesh.geometry,position=geometry?.getAttribute?.('position');
   if(!position||mesh.isSkinnedMesh||geometry.morphAttributes?.position?.length||geometry.boundsTree)continue;
   const count=(geometry.index?.count||position.count)/3;
-  if(count<50000||count>2000000)continue;
+  if(count<50000||count>4000000)continue;
   const originalIndex=geometry.index;
   try{
    const tree=new library.MeshBVH(geometry,{indirect:true,verbose:false});

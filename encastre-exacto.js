@@ -171,13 +171,31 @@ function procesarCuerpo(m, origen, { plano, huellas, profundidad, sentido, tipo,
     const ring = tope.filter((v, i) => v !== tope[(i + L - 1) % L]);
     const ring2 = ring.map(i => a2([pos2[3 * i], pos2[3 * i + 1], pos2[3 * i + 2]]));
     const t = earcut(ring2.flat(), null, 2);
+    // Agujero redondo en el centro (forma.agujero = { centro:[x,y,z] sobre el plano, r, desde }):
+    // en el pasador, un tubo desde la cabeza hasta el plano del corte; en el alojamiento, un cilindro
+    // que sube desde el fondo hasta «desde» mm del plano (entra en el agujero del pasador).
+    const ag = h.forma.agujero && !h.forma.tope ? h.forma.agujero : null;
+    let volAgujero = 0;
+    if (ag) {
+      const SEG = 24, c2 = a2(ag.centro), pto = (x, y, t) => [P0[0] + u[0] * x + v[0] * y + n[0] * sentido * t, P0[1] + u[1] * x + v[1] * y + n[1] * sentido * t, P0[2] + u[2] * x + v[2] * y + n[2] * sentido * t];
+      const anillo2 = Array.from({ length: SEG }, (_, k) => { const a = k / SEG * Math.PI * 2; return [c2[0] + ag.r * Math.cos(a), c2[1] + ag.r * Math.sin(a)]; });
+      if (!anillo2.every(q => dentro2(q, ring2))) throw Error('El agujero central no cabe en el encaje.');
+      const tA = profundidad, tB = tipo === 'saliente' ? 0 : ag.desde; // de la cabeza/fondo (A) hasta B
+      const anA = anillo2.map(([x, y]) => addV(pto(x, y, tA))), anB = anillo2.map(([x, y]) => addV(pto(x, y, tB))), cB = addV(pto(c2[0], c2[1], tB));
+      // tapa con hueco (cabeza del pasador o fondo del alojamiento)
+      const ids = [...ring, ...anA], coords = [...ring2.flat(), ...anillo2.flat()], tt = earcut(coords, [ring.length], 2);
+      if (!tt.length) throw Error('No se pudo triangular la cabeza del encaje con el agujero.');
+      for (let i = 0; i < tt.length; i += 3) { caras.push(ids[tt[i]], ids[tt[i + 1]], ids[tt[i + 2]]); fuente.push(fuentePrisma); }
+      for (let k = 0; k < SEG; k++) { const a = anA[k], b = anA[(k + 1) % SEG], c = anB[(k + 1) % SEG], d = anB[k]; caras.push(a, b, c, a, c, d); fuente.push(fuentePrisma, fuentePrisma); caras.push(cB, d, c); fuente.push(fuentePrisma); }
+      volAgujero = Math.abs(area2(anillo2)) * Math.abs(tA - tB);
+    } else
     for (let i = 0; i < t.length; i += 3) { caras.push(ring[t[i]], ring[t[i + 1]], ring[t[i + 2]]); fuente.push(fuentePrisma); }
     // volumen del sólido añadido/quitado: base + paredes + tapa superior, cerrado
     const solido = [];
     const tb = earcut(h.h2.flat(), null, 2); for (let i = 0; i < tb.length; i += 3) solido.push(h.base[tb[i]], h.base[tb[i + 2]], h.base[tb[i + 1]]);
     for (let i = 0; i < L; i++) { const a = h.base[i], b = h.base[(i + 1) % L], c = tope[(i + 1) % L], d = tope[i]; solido.push(a, b, c); if (c !== d) solido.push(a, c, d); }
     for (let i = 0; i < t.length; i += 3) solido.push(ring[t[i]], ring[t[i + 1]], ring[t[i + 2]]);
-    volumenEsperado += Math.abs(volumen(orientar({ pos: Float32Array.from(pos2), tri: Uint32Array.from(solido) }).malla));
+    volumenEsperado += Math.abs(volumen(orientar({ pos: Float32Array.from(pos2), tri: Uint32Array.from(solido) }).malla)) - volAgujero;
     prismas.push({ base: h.base, tope });
   }
 
@@ -293,7 +311,7 @@ export async function aplicarEncastreExacto(soup, opciones) {
     const c = cuerpos[i]; let prismas;
     // un pelo más ancho (0.05 mm) para que sus paredes no coincidan con las del alojamiento de la otra parte
     const ensanchar = h => { const c = [0, 1, 2].map(k => h.reduce((a, p) => a + p[k], 0) / h.length); return h.map(p => { const d = sub(p, c), l = Math.hypot(...d) || 1; return p.map((x, k) => x + d[k] / l * 0.05); }); };
-    try { prismas = errores[i].mias.map(h => Array.isArray(h) ? prismaSuelto(ensanchar(h), n, -0.5, opciones.profundidad) : solidoAnillos({ base: ensanchar(h.base), tope: ensanchar(h.tope) }, n)); } catch (e) { throw Error(errores[i].msg); }
+    try { prismas = errores[i].mias.map(h => Array.isArray(h) || !h.tope ? prismaSuelto(ensanchar(Array.isArray(h) ? h : h.base), n, -0.5, opciones.profundidad) : solidoAnillos({ base: ensanchar(h.base), tope: ensanchar(h.tope) }, n)); } catch (e) { throw Error(errores[i].msg); }
     let r;
     try { r = await opciones.restar({ pos: c.m.pos, tri: c.m.tri, fuente: c.origen }, prismas, opciones.fuenteNueva ?? c.origen[0]); }
     catch (e) { throw Error(errores[i].msg); }
