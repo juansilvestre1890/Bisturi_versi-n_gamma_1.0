@@ -201,12 +201,32 @@ export async function separar(m, etiquetas, mat, { progreso = () => {}, profundi
   const usadas = [...new Set(etiquetas)];
   const area = new Map(); for (let f = 0; f < nf; f++) area.set(etiquetas[f], (area.get(etiquetas[f]) || 0) + 1);
   usadas.sort((a, b) => area.get(a) - area.get(b)); // la más grande queda como resto
-  const ultima = usadas.pop();
+  let ultima = usadas.pop();
   // Cada parte suelta por separado: si es de una sola pieza no hace falta cortarla.
   const comp = componentes(m, topologia(m)), grupos = Array.from({ length: comp.n }, () => []);
   for (let f = 0; f < nf; f++) grupos[comp.id[f]].push(f);
   let cola = grupos.map(caras => ({ malla: extraer(m.pos, m.tri, caras), col: Int16Array.from(caras, f => col[f]) }));
   const salida = new Map(); const meter = (e, x) => { let l = salida.get(e); if (!l) salida.set(e, l = []); l.push(x); };
+  // La pieza que queda como resto se lleva el cuerpo interior que hay debajo de las piezas que salen como
+  // cáscara (la ropa). Para que ese interior no se pegue a la pieza más grande (en una figura, la cabeza con
+  // el pelo), esa pieza se saca primero con un corte limpio sobre el modelo entero, y el resto (con el
+  // interior) queda para la siguiente más grande (la ropa más grande, por ejemplo la chaqueta).
+  // Si ese primer corte no sale limpio, todo sigue como antes.
+  if (usadas.length >= 2) {
+    const grande = ultima, sig = [], suyas = [];
+    try {
+      for (const p of cola) {
+        const mask = Uint8Array.from(p.col, c => ((c / 64) | 0) === grande ? 1 : 0), n = mask.reduce((s, x) => s + x, 0);
+        if (!n) { sig.push(p); continue; }
+        if (n === mask.length) { suyas.push(p); continue; }
+        progreso('Separando la pieza más grande…'); await new Promise(r => setTimeout(r, 0));
+        const r = cortarPorSeleccion(p.malla, mask, { color: p.col });
+        for (const q of r.piezas) (q.lado === 'seleccion' ? suyas : sig).push({ malla: q.malla, col: q.color });
+      }
+      for (const p of suyas) meter(grande, p);
+      cola = sig; ultima = usadas.pop();
+    } catch (err) { /* la tapa no fue segura: se sigue como antes (la más grande queda como resto) */ }
+  }
   let paso = 0;
   for (const L of usadas) {
     paso++; const sig = [];

@@ -27,8 +27,8 @@ import {recoverBedLayout,assertBedLayoutRoundTrip} from './bed-project-roundtrip
 import {bedViewTransition,captureBedPlacementState} from './bed-view-switch.js';
 import {sliceMeshByWorldPlane} from './plane-cut.js?v=20261204c';
 import {setupCortePlano} from './corte-plano.js?v=20261204a';
-import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261205c';
-import {setupBisturiMagnetico} from './bisturi-magnetico.js?v=20261205c';
+import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261207c';
+import {setupBisturiMagnetico} from './bisturi-magnetico.js?v=20261207c';
 import {setupBisturiCurvo,setupBisturiCuna} from './bisturi-curvo.js?v=20261204a';
 import {setupBisturi} from './bisturi-herramientas.js?v=20261204a';
 import {repararUnionesT} from './mesh-tjunction.js?v=20261108o';
@@ -48,7 +48,7 @@ import {classifyImportedMesh} from './import-diagnostics.js';
 import {buildGeneralReport} from './general-report.js?v=20261204c';
 import {chooseModelBundle,resourceName} from './model-bundle.js';
 import {prepareSmallHoleRepair} from './mesh-repair.js';
-import {repararMalla} from './reparar-malla.js?v=20261127b';
+import {repararMalla} from './reparar-malla.js?v=20261207a';
 import {transferBetweenBeds,restoreDragPlacement,validateUniqueBedAssignments,validateFullBedBounds} from './bed-view-integrity.js';
 import {planAutomaticBedLayout} from './bed-auto-layout.js';
 import {convexHull,convexFootprintsOverlap,convexFootprintsDistance,rectangleFootprintDistance} from './bed-footprint.js';
@@ -1304,7 +1304,7 @@ function download(data,name,mime){return guardarArchivos([{blob:aBlob(data,mime)
 const SIMP_DESDE=Infinity,SIMP_TOLERANCIA=.0005,SIMP_MINIMO=80000;
 let trabajadorSimp=null,simpId=0;
 function simplificarGeometria(geo,objetivo,alAvanzar){
- trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261205c',import.meta.url),{type:'module'});
+ trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261207c',import.meta.url),{type:'module'});
  const id=++simpId,pos=geo.attributes.position,col=geo.attributes.color;
  const P=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){P[3*i]=pos.getX(i);P[3*i+1]=pos.getY(i);P[3*i+2]=pos.getZ(i)}
  let C=null;if(col){C=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){C[3*i]=col.getX(i);C[3*i+1]=col.getY(i);C[3*i+2]=col.getZ(i)}}
@@ -2733,7 +2733,7 @@ function revisarPiezas(lista,origen){
           try{
             const r=await repararMalla(THREE,it.m.geometry,{rellenar:true,progreso:t=>{p.textContent=`${it.m.name}: ${t}`}});
             const despues=analyzeMeshGeometry(r.geometry,{tolerance:1e-6,maxTriangles:4000000,degenerateEdges:true}),nd=despues.boundary+despues.nonManifold+despues.winding;
-            if(nd<it.n){if(!guardado){save();guardado=true}it.m.geometry=r.geometry;surfaceSelections.delete(it.m.uuid);lineas.push(`${it.m.name}: ${it.n} problema(s) → ${nd}.`+(r.informe.relleno?.rellenadas?` Se rellenaron por dentro ${r.informe.relleno.rellenadas} parte(s) (cubito de ${r.informe.relleno.h.toFixed(2)} mm).`:'')+(despues.nonManifold?` Quedan ${despues.nonManifold} arista(s) compartida(s); el laminador suele resolverlas.`:''))}
+            if(nd<it.n){if(!guardado){save();guardado=true}it.m.geometry=r.geometry;surfaceSelections.delete(it.m.uuid);lineas.push(`${it.m.name}: ${it.n} problema(s) → ${nd}.`+(r.informe.relleno?.rellenadas?` Se rellenaron por dentro ${r.informe.relleno.rellenadas} parte(s) (cubito de ${+r.informe.relleno.h.toPrecision(2)} mm).`:'')+(despues.nonManifold?` Quedan ${despues.nonManifold} arista(s) compartida(s); el laminador suele resolverlas.`:''))}
             else{r.geometry.dispose();lineas.push(`${it.m.name}: no se pudo mejorar (${it.n} problema(s)).`)}
           }catch(e){console.error(e);lineas.push(`${it.m.name}: no se pudo reparar (${e.message}).`)}
         }
@@ -2797,7 +2797,7 @@ async function previewRepair(){
       if(I.grietas)partes.push(`${I.grietas} grieta(s) cosida(s)`);
       if(I.repetidos)partes.push(`${I.repetidos} triángulo(s) repetido(s) quitado(s)`);
       if(I.degenerados)partes.push(`${I.degenerados} triángulo(s) degenerado(s) quitado(s)`);
-      if(I.relleno?.rellenadas)partes.push(`${I.relleno.rellenadas} parte(s) rellenada(s) por dentro (cubito de ${I.relleno.h.toFixed(2)} mm)`);
+      if(I.relleno?.rellenadas)partes.push(`${I.relleno.rellenadas} parte(s) rellenada(s) por dentro (cubito de ${+I.relleno.h.toPrecision(2)} mm)`);
       if(antes.winding&&!despues.winding)partes.push('caras orientadas hacia fuera');
       lineas.push(`${m.name}: ${partes.join(', ')||'limpieza de la malla'}. Problemas: ${fa??'?'} → ${fd??'?'}.`+(I.sinCerrar?` ${I.sinCerrar} parte(s) con aristas compartidas por más de dos caras no se pudieron cerrar.`:''));
       if(r.bordes.length){const o=new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(r.bordes,3)),new THREE.LineBasicMaterial({color:0xffd76b,depthTest:false}));o.renderOrder=40;m.add(o);(repairOutline||(repairOutline=[])).push(o);}

@@ -382,7 +382,11 @@ export async function rellenarPartesMalas(sopaIn, matIn, { progreso = () => {}, 
   let n = 0;
   for (const p of malas) {
     n++; progreso(`Rellenando parte ${n} de ${malas.length}…`); await new Promise(r => setTimeout(r, 0));
-    let r = null; try { r = rellenarParte(P, T, carasDe[p], M, { hMin, maxVox, tolAbs, usados }); } catch (e) { console.warn('Relleno:', e); }
+    // El cubito mínimo (0,12) está pensado para modelos en milímetros a tamaño real; en un modelo diminuto
+    // (por ejemplo de 1 unidad de alto, sin escalar todavía) se achica con el modelo para no perder la forma.
+    let r = null; try { r = rellenarParte(P, T, carasDe[p], M, { hMin: Math.min(hMin, diagG / 400), maxVox, tolAbs, usados }); } catch (e) { console.warn('Relleno:', e); }
+    // Seguridad: si el relleno deja la parte con muchísimos menos triángulos, perdería la forma: se deja como estaba.
+    if (r && carasDe[p].length > 2000 && r.mat.length < 0.25 * carasDe[p].length) { console.warn('Relleno descartado: perdería la forma', carasDe[p].length, '→', r.mat.length); r = null; }
     if (r) { salida.push(r.sopa); salidaM.push(r.mat); informe.rellenadas++; informe.h = Math.max(informe.h, r.h); mala[p] = 2; }
     else informe.sinRellenar++;
   }
