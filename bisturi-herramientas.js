@@ -89,8 +89,22 @@ export function setupBisturi(ctx) {
     const cuadrado = { centro: centro.toArray(), u: u.toArray(), w: w.toArray(), mitad: L / 2, mitadW: D / 2 };
     // Anillos: dónde el plano atraviesa la figura, solo en las partes que la línea cruza de lado a lado
     // (la misma regla que usa el corte para decidir qué separa).
-    const anillos = seccionesCruzadas(pl.lista, normal, A, cuadrado);
+    let anillos = seccionesCruzadas(pl.lista, normal, A, cuadrado);
     if (!anillos.length) return false;
+    // Solo la parte de adelante: si detrás de la parte que cruza la raya hay otra (la otra pierna), el
+    // cuadrado se acorta para que termine entre las dos. Se mide la profundidad de cada anillo desde la raya.
+    if (anillos.length > 1) {
+      const rango = pts => { let a = Infinity, b = -Infinity; for (const p of pts) { const t = p.clone().sub(medio).dot(w); if (t < a) a = t; if (t > b) b = t; } return [a, b]; };
+      const rs = anillos.map(rango).sort((x, y) => x[0] - y[0]);
+      let fin = rs[0][1], sig = null;
+      for (const r of rs.slice(1)) { if (r[0] <= fin) fin = Math.max(fin, r[1]); else { sig = r[0]; break; } }
+      if (sig !== null) {
+        const D2 = fin + Math.min(1, (sig - fin) / 2) + 1;
+        const c2 = { ...cuadrado, centro: medio.clone().addScaledVector(w, D2 / 2 - 1).toArray(), mitadW: D2 / 2 };
+        const an2 = seccionesCruzadas(pl.lista, normal, A, c2);
+        if (an2.length) { anillos = an2; Object.assign(cuadrado, c2); }
+      }
+    }
     Object.assign(pl, { normal, point: A.clone(), cuadrado, anillos, abiertos: false, u, w, radio: Math.max(.18, caja3.getSize(new THREE.Vector3()).length() * .0022) });
     dibujarAnillos(pl);
     return true;

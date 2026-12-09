@@ -1,5 +1,5 @@
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.169.0/+esm';
-import { soldar, orientar, componentes, topologia, extraer } from './nucleo-malla.js?v=2.10';
+import { soldar, orientar, componentes, topologia, extraer } from './nucleo-malla.js?v=2.12';
 import { analyzeMeshGeometry } from './mesh-quality.js';
 import { cortarPorPlano } from './nucleo-plano.js?v=2.10';
 

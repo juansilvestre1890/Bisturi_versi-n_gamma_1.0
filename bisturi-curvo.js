@@ -410,6 +410,10 @@ export function setupBisturiCuna(ctx) {
   const pivote = new THREE.Object3D(); scene.add(pivote);
   let puntos = [], cerrado = false, elegido = -1;                 // puntos: {x, y, w} en coordenadas del pivote
   let tramos = [{ D: 0, s: .6 }], wTop = null, wC = 0, cil = null; // cil: {x, y, w, r, lados}
+  // Con la cuña ya hecha, arrastrar puntos edita el tramo (el último anillo, el del fondo), no el contorno
+  // de la selección. «Editar: contorno» vuelve a editar el contorno. Cada tramo guarda el desplazamiento
+  // de cada punto (off) respecto a su forma de partida (el contorno reducido por «Fondo»).
+  let editar = 'tramo';
   let gizmo = null;
 
   // ---------- barra ----------
@@ -425,6 +429,7 @@ export function setupBisturiCuna(ctx) {
     <span class="bk-grupo bk-g-cuna" hidden>
       <label>Profundidad <input class="bk-prof" type="range" min="0" max="1000" step="1"> <b class="bk-prof-v"></b></label>
       <label>Fondo <input class="bk-fondo" type="range" min="30" max="100" step="1"> <b class="bk-fondo-v"></b></label>
+      <button type="button" class="secondary bk-editar" title="Qué mueven los puntos: el tramo (fondo de la cuña) o el contorno de la selección">Editar: tramo</button>
       <span class="bk-tramos"><button type="button" class="secondary bk-mas">+ Tramo</button><button type="button" class="secondary bk-menos">− Tramo</button> <b class="bk-tramos-v"></b></span>
       <span class="bk-transf"><button type="button" class="secondary bk-t" data-m="translate">Mover</button><button type="button" class="secondary bk-t" data-m="rotate">Girar</button><button type="button" class="secondary bk-t" data-m="scale">Escalar</button></span>
       <button type="button" class="bk-cortar">Cortar</button></span>
@@ -498,8 +503,16 @@ export function setupBisturiCuna(ctx) {
   // y el grueso de la pieza es el mismo en todo el borde. d: lo que baja cada anillo respecto al punto.
   function anillos() {
     const out = [{ fijo: wTop, d: 0, s: 1 }, { fijo: null, d: 0, s: 1 }]; let d = 0;
-    for (const t of tramos) { d += Math.max(t.D, 1e-6); out.push({ fijo: null, d, s: t.s }); }
+    for (const t of tramos) { d += Math.max(t.D, 1e-6); out.push({ fijo: null, d, s: t.s, off: t.off }); }
     return out;
+  }
+  // Puntos del último tramo (el fondo de la cuña) en coordenadas del pivote, en el mismo orden que el contorno.
+  function editaTramo() { return fase === 'cuna' && editar === 'tramo' && !cil; }
+  function puntosTramo() {
+    let pol = contorno(); if (pol.length < 3) return [];
+    const c = centro(pol), t = tramos[tramos.length - 1], n = pol.length; let d = 0; for (const x of tramos) d += Math.max(x.D, 1e-6);
+    if (!t.off || t.off.length !== n) t.off = Array.from({ length: n }, () => ({ dx: 0, dy: 0 }));
+    return pol.map((p, i) => ({ x: c.x + (p.x - c.x) * t.s + t.off[i].dx, y: c.y + (p.y - c.y) * t.s + t.off[i].dy, w: p.w + d }));
   }
   function geometriaCuna() {
     let pol = contorno().map(p => ({ x: p.x, y: p.y, w: p.w }));
@@ -509,7 +522,7 @@ export function setupBisturiCuna(ctx) {
     if (wTop === null) medirAltura();
     const wMin = Math.min(...pol.map(p => p.w)); if (wTop >= wMin) wTop = wMin - radioPol(pol) * .08 - diagModelo() * .002;
     const c = centro(pol), A = anillos(), n = pol.length, pos = new Float32Array(A.length * n * 3), idx = [];
-    A.forEach((a, k) => pol.forEach((p, i) => pos.set([c.x + (p.x - c.x) * a.s, c.y + (p.y - c.y) * a.s, a.fijo !== null ? a.fijo : p.w + a.d], 3 * (k * n + i))));
+    A.forEach((a, k) => pol.forEach((p, i) => { const o = a.off && a.off.length === n ? a.off[i] : null; pos.set([c.x + (p.x - c.x) * a.s + (o ? o.dx : 0), c.y + (p.y - c.y) * a.s + (o ? o.dy : 0), a.fijo !== null ? a.fijo : p.w + a.d], 3 * (k * n + i)); }));
     const tri = THREE.ShapeUtils.triangulateShape(pol.map(p => new THREE.Vector2(p.x, p.y)), []);
     const ultimo = (A.length - 1) * n;
     for (const [a, b, d] of tri) { idx.push(a, d, b); idx.push(ultimo + a, ultimo + b, ultimo + d); } // arriba mira hacia la cámara, abajo hacia dentro
@@ -538,6 +551,15 @@ export function setupBisturiCuna(ctx) {
     if (capa.width !== Math.round(r.width * dpr) || capa.height !== Math.round(r.height * dpr)) { capa.width = Math.round(r.width * dpr); capa.height = Math.round(r.height * dpr); capa.style.width = r.width + 'px'; capa.style.height = r.height + 'px'; }
     c2.setTransform(dpr, 0, 0, dpr, 0, 0); c2.clearRect(0, 0, r.width, r.height);
     capa.hidden = !activo || fase === 'vista' || ctx.enVista; if (capa.hidden) return;
+    if (editaTramo()) {
+      // el contorno de la selección se ve tenue; el tramo (fondo de la cuña) se edita con sus puntos
+      const C = contorno().map(p => aPantalla(p.x, p.y, p.w)); c2.globalAlpha = .35; c2.lineWidth = 2; c2.strokeStyle = '#ffd23f'; c2.setLineDash([5, 5]);
+      c2.beginPath(); C.forEach((p, i) => i ? c2.lineTo(p.x, p.y) : c2.moveTo(p.x, p.y)); c2.closePath(); c2.stroke(); c2.setLineDash([]); c2.globalAlpha = 1;
+      const T2 = puntosTramo().map(p => aPantalla(p.x, p.y, p.w)); if (!T2.length) return;
+      c2.lineWidth = 2.5; c2.strokeStyle = '#3fe0ff'; c2.beginPath(); T2.forEach((p, i) => i ? c2.lineTo(p.x, p.y) : c2.moveTo(p.x, p.y)); c2.closePath(); c2.stroke();
+      T2.forEach((p, i) => { c2.beginPath(); c2.arc(p.x, p.y, i === elegido ? 7 : 5, 0, Math.PI * 2); c2.fillStyle = i === elegido ? '#ffffff' : '#3fe0ff'; c2.fill(); c2.lineWidth = 1.5; c2.strokeStyle = '#06223a'; c2.stroke(); });
+      return;
+    }
     const pol = contorno(); if (!pol.length) return;
     const P = pol.map(p => aPantalla(p.x, p.y, p.w));
     if (cil) { c2.lineWidth = 2.5; c2.strokeStyle = '#ffd23f'; c2.beginPath(); P.forEach((p, i) => i ? c2.lineTo(p.x, p.y) : c2.moveTo(p.x, p.y)); c2.closePath(); c2.stroke(); return; }
@@ -564,6 +586,7 @@ export function setupBisturiCuna(ctx) {
     const t = tramos[tramos.length - 1], d = diagModelo();
     q('.bk-prof').value = Math.round(t.D / (d * .5) * 1000); q('.bk-prof-v').textContent = (t.D >= 10 ? t.D.toFixed(1) : t.D.toPrecision(2)) + ' mm';
     q('.bk-fondo').value = Math.round(t.s * 100); q('.bk-fondo-v').textContent = Math.round(t.s * 100) + ' %';
+    q('.bk-editar').textContent = editar === 'tramo' ? 'Editar: tramo' : 'Editar: contorno'; q('.bk-editar').hidden = !!cil;
     q('.bk-tramos-v').textContent = tramos.length > 1 ? `${tramos.length} tramos (ajustas el último)` : ''; q('.bk-menos').hidden = tramos.length < 2;
     q('.bk-g-cola').hidden = !cola.length; q('.bk-cola-v').textContent = cola.length ? `Propuesta: ${cola[0].nombre} (quedan ${cola.length})` : '';
     if (gizmo) barra.querySelectorAll('.bk-t').forEach(b => b.classList.toggle('activo', !!gizmo.object && gizmo.mode === b.dataset.m));
@@ -573,10 +596,11 @@ export function setupBisturiCuna(ctx) {
       : fase === 'contorno' ? (modo === 'cilindro' ? 'Toca el centro y arrastra para el radio. Con dos dedos puedes girar la vista.'
         : !puntos.length ? 'Toca sobre el modelo para poner puntos siguiendo el borde de la zona.'
         : puntos.length < 3 ? 'Sigue poniendo puntos alrededor de la zona.' : 'Toca el primer punto (naranja) o «Cerrar contorno» para terminar.')
+      : editaTramo() ? 'Arrastra los puntos celestes para dar forma al tramo (el fondo de la cuña). El contorno de la selección no cambia. «Editar: tramo» cambia a editar el contorno.'
       : 'Ajusta profundidad y fondo. Arrastra puntos, toca una línea para añadir uno, dos toques para borrarlo. «Cortar» saca la pieza.');
   }
   function reiniciar(mantenerVista = false) {
-    puntos = []; cerrado = false; elegido = -1; cil = null; tramos = [{ D: 0, s: .6 }]; wTop = null;
+    puntos = []; cerrado = false; elegido = -1; cil = null; tramos = [{ D: 0, s: .6 }]; wTop = null; editar = 'tramo';
     if (gizmo) gizmo.detach();
     if (!mantenerVista) { fase = 'vista'; remapear(false); } else fase = 'contorno';
     actualizarCuna(); pintarBarra(); textoAyuda(); dibujar();
@@ -613,6 +637,7 @@ export function setupBisturiCuna(ctx) {
   q('.bk-lados input').oninput = e => { q('.bk-lados b').textContent = e.target.value; if (cil) { cil.lados = +e.target.value; cambio(); } };
   q('.bk-prof').oninput = e => { tramos[tramos.length - 1].D = Math.max(diagModelo() * .002, e.target.value / 1000 * diagModelo() * .5); actualizarCuna(); pintarBarra(); if (ctx.enVista) ctx.rehacerVista?.(); };
   q('.bk-fondo').oninput = e => { tramos[tramos.length - 1].s = e.target.value / 100; actualizarCuna(); pintarBarra(); if (ctx.enVista) ctx.rehacerVista?.(); };
+  q('.bk-editar').onclick = () => { editar = editar === 'tramo' ? 'contorno' : 'tramo'; elegido = -1; pintarBarra(); textoAyuda(); dibujar(); };
   q('.bk-mas').onclick = () => { const t = tramos[tramos.length - 1]; tramos.push({ D: t.D * .5, s: Math.max(.3, t.s * .8) }); actualizarCuna(); pintarBarra(); };
   q('.bk-menos').onclick = () => { if (tramos.length > 1) tramos.pop(); actualizarCuna(); pintarBarra(); };
   q('.bk-borrar').onclick = () => { if (ctx.enVista) ctx.cerrarVista(false); reiniciar(); };
@@ -692,6 +717,11 @@ export function setupBisturiCuna(ctx) {
       const p = tocarModelo(e.clientX, e.clientY); if (!p) { info('Toca sobre el modelo para poner el centro del cilindro.'); return; }
       cil = { x: p.x, y: p.y, w: p.z, r: 0, lados: +q('.bk-lados input').value }; gesto = { id: e.pointerId, modo: 'radio' }; dibujar(); return;
     }
+    if (editaTramo()) {
+      let mejor = -1, dm = radio; puntosTramo().forEach((p, k) => { const s2 = aPantalla(p.x, p.y, p.w), d = Math.hypot(s2.x - x, s2.y - y); if (d < dm) { dm = d; mejor = k; } });
+      if (mejor >= 0) { elegido = mejor; gesto = { id: e.pointerId, modo: 'tramo', i: mejor, x: e.clientX, y: e.clientY, t: e.timeStamp, movido: false }; dibujar(); }
+      return;
+    }
     const i = buscarPunto(x, y, radio);
     if (i >= 0) {
       if (fase === 'contorno' && i === 0 && puntos.length >= 3 && !cerrado) { cerrarContorno(); return; }
@@ -712,6 +742,13 @@ export function setupBisturiCuna(ctx) {
     if (gesto.modo === 'radio') { const p = enPlanoW(e.clientX, e.clientY, cil.w); if (p) { cil.r = Math.hypot(p.x - cil.x, p.y - cil.y); dibujar(); } return; }
     if (Math.hypot(e.clientX - gesto.x, e.clientY - gesto.y) > 5) gesto.movido = true;
     if (!gesto.movido) return;
+    if (gesto.modo === 'tramo') {
+      // el punto del tramo se mueve en su plano (a su misma profundidad)
+      const T2 = puntosTramo(), P = T2[gesto.i]; if (!P) return;
+      const p = enPlanoW(e.clientX, e.clientY, P.w); if (!p) return;
+      const t = tramos[tramos.length - 1]; t.off[gesto.i].dx += p.x - P.x; t.off[gesto.i].dy += p.y - P.y;
+      actualizarCuna(); dibujar(); return;
+    }
     const P = puntos[gesto.i]; if (!P) return;
     const s = tocarModelo(e.clientX, e.clientY);
     if (s && Math.abs(s.z - P.w) < radioPol(contorno().length >= 3 ? contorno() : [P, { x: P.x + 1, y: P.y, w: P.w }]) * 1.5) { P.x = s.x; P.y = s.y; P.w = s.z; }
@@ -723,6 +760,7 @@ export function setupBisturiCuna(ctx) {
     if (!activo || !gesto || gesto.id !== e.pointerId) return;
     const g = gesto; gesto = null;
     if (g.modo === 'radio') { if (cil && cil.r > 0) { cerrarContorno(); } else { cil = null; dibujar(); } return; }
+    if (g.modo === 'tramo') { if (g.movido) { actualizarCuna(); if (ctx.enVista) ctx.rehacerVista?.(); } return; }
     if (g.modo === 'punto') {
       if (g.movido) { cambio(); ultimoToque = null; return; }
       const ant = ultimoToque; ultimoToque = { i: g.i, t: e.timeStamp };

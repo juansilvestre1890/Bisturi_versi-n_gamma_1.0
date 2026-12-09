@@ -2,7 +2,7 @@
 // triángulos que cruzan el plano y cierra cada sección con una tapa plana
 // (admite secciones con agujeros, como un aro). Es el corte de las
 // herramientas «Cortes» y «Dividir para que quepa».
-import { analizar, topologia, componentes, extraer, limites } from './nucleo-malla.js?v=2.10';
+import { analizar, topologia, componentes, extraer, limites } from './nucleo-malla.js?v=2.12';
 import { tapaProyectada } from './nucleo-tapa.js?v=2.10';
 import { rellenarColor } from './nucleo-corte.js?v=2.10';
 

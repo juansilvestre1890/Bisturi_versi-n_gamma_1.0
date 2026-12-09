@@ -17,19 +17,21 @@ export function soldar(sopa, tolRel = 1e-6) {
   }
   const diag = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
   const tol = diag * tolRel || 1e-12;
-  const q = new Float64Array(sopa.length);
-  for (let i = 0; i < sopa.length; i++) q[i] = Math.round((sopa[i] - min[i % 3]) / tol);
-  const orden = new Uint32Array(n);
-  for (let i = 0; i < n; i++) orden[i] = i;
-  orden.sort((a, b) => q[3 * a] - q[3 * b] || q[3 * a + 1] - q[3 * b + 1] || q[3 * a + 2] - q[3 * b + 2]);
+  // Tabla hash de direccionamiento abierto sobre coordenadas cuantizadas (sin ordenar: ~5× más rápido).
+  let size = 1; while (size < n * 2) size <<= 1;
+  const mask = size - 1, tab = new Int32Array(size).fill(-1);
+  const qx = new Float64Array(n), qy = new Float64Array(n), qz = new Float64Array(n);
   const mapa = new Uint32Array(n), pos = new Float32Array(sopa.length);
-  let usados = 0, prev = -1;
-  for (const i of orden) {
-    if (prev < 0 || q[3 * i] !== q[3 * prev] || q[3 * i + 1] !== q[3 * prev + 1] || q[3 * i + 2] !== q[3 * prev + 2]) {
-      pos[3 * usados] = sopa[3 * i]; pos[3 * usados + 1] = sopa[3 * i + 1]; pos[3 * usados + 2] = sopa[3 * i + 2];
-      usados++; prev = i;
+  let usados = 0;
+  for (let i = 0; i < n; i++) {
+    const x = Math.round((sopa[3 * i] - min[0]) / tol), y = Math.round((sopa[3 * i + 1] - min[1]) / tol), z = Math.round((sopa[3 * i + 2] - min[2]) / tol);
+    let h = (Math.imul(x | 0, 0x9E3779B1) ^ Math.imul(y | 0, 0x85EBCA77) ^ Math.imul(z | 0, 0xC2B2AE3D)) & mask;
+    for (;;) {
+      const j = tab[h];
+      if (j < 0) { tab[h] = usados; qx[usados] = x; qy[usados] = y; qz[usados] = z; pos[3 * usados] = sopa[3 * i]; pos[3 * usados + 1] = sopa[3 * i + 1]; pos[3 * usados + 2] = sopa[3 * i + 2]; mapa[i] = usados++; break; }
+      if (qx[j] === x && qy[j] === y && qz[j] === z) { mapa[i] = j; break; }
+      h = (h + 1) & mask;
     }
-    mapa[i] = usados - 1;
   }
   const tri = new Uint32Array(n), origen = new Uint32Array(n / 3);
   let t = 0, degenerados = 0;
@@ -193,4 +195,40 @@ export function apoyar(m) {
   const { min, max } = limites(m.pos), c = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, min[2]], pos = new Float32Array(m.pos.length);
   for (let i = 0; i < pos.length; i++) pos[i] = m.pos[i] - c[i % 3];
   return { pos, tri: m.tri };
+}
+
+// Corta triángulos en otros más pequeños: parte por la mitad toda arista más larga que lMax en las caras
+// marcadas (debe(f) = true), las veces que haga falta (hasta «vueltas»). La arista partida se parte también
+// en la cara vecina, así la malla sigue cerrada. Devuelve { pos, tri, padre } (padre[f] = cara original).
+export function partirTriangulos(pos, tri, debe, lMax, vueltas = 10) {
+  let P = Array.from(pos), T = Array.from(tri), padre = Array.from({ length: tri.length / 3 }, (_, f) => f), marca = padre.map(f => !!debe(f));
+  const l2 = lMax * lMax;
+  for (let it = 0; it < vueltas; it++) {
+    const corta = new Map(), clave = (a, b) => a < b ? a * 4294967296 + b : b * 4294967296 + a;
+    for (let f = 0; f < T.length / 3; f++) {
+      if (!marca[f]) continue;
+      for (let k = 0; k < 3; k++) {
+        const a = T[3 * f + k], b = T[3 * f + (k + 1) % 3], key = clave(a, b); if (corta.has(key)) continue;
+        const d = (P[3 * a] - P[3 * b]) ** 2 + (P[3 * a + 1] - P[3 * b + 1]) ** 2 + (P[3 * a + 2] - P[3 * b + 2]) ** 2;
+        if (d > l2) { corta.set(key, P.length / 3); P.push((P[3 * a] + P[3 * b]) / 2, (P[3 * a + 1] + P[3 * b + 1]) / 2, (P[3 * a + 2] + P[3 * b + 2]) / 2); }
+      }
+    }
+    if (!corta.size) break;
+    const T2 = [], padre2 = [], marca2 = [];
+    const meter = (a, b, c, p, m) => { T2.push(a, b, c); padre2.push(p); marca2.push(m); };
+    for (let f = 0; f < T.length / 3; f++) {
+      const v = [T[3 * f], T[3 * f + 1], T[3 * f + 2]], m = v.map((a, k) => corta.get(clave(a, v[(k + 1) % 3])) ?? -1), n = m.filter(x => x >= 0).length, p = padre[f], mk = marca[f];
+      if (!n) { meter(v[0], v[1], v[2], p, mk); continue; }
+      if (n === 3) { meter(v[0], m[0], m[2], p, mk); meter(m[0], v[1], m[1], p, mk); meter(m[2], m[1], v[2], p, mk); meter(m[0], m[1], m[2], p, mk); continue; }
+      // gira para que la primera arista partida sea la 0
+      let r = 0; while (m[r] < 0) r++;
+      const V = [v[r], v[(r + 1) % 3], v[(r + 2) % 3]], M = [m[r], m[(r + 1) % 3], m[(r + 2) % 3]];
+      if (n === 1) { meter(V[0], M[0], V[2], p, mk); meter(M[0], V[1], V[2], p, mk); continue; }
+      if (M[1] >= 0) { meter(V[0], M[0], V[2], p, mk); meter(M[0], V[1], M[1], p, mk); meter(M[0], M[1], V[2], p, mk); continue; }
+      // partidas la 0 y la 2
+      meter(V[0], M[0], M[2], p, mk); meter(M[0], V[1], V[2], p, mk); meter(M[0], V[2], M[2], p, mk);
+    }
+    T = T2; padre = padre2; marca = marca2;
+  }
+  return { pos: new Float32Array(P), tri: new Uint32Array(T), padre: Int32Array.from(padre) };
 }

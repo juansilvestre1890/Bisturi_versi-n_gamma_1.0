@@ -3,7 +3,7 @@
 //    elimina dientes de una sola cara, para que no salgan fragmentos ni bordes rotos.
 // 2) suavizarBorde: desliza los vértices del contorno sobre la superficie para
 //    quitar el «diente de sierra» que deja seguir las aristas de los triángulos.
-import { desde, hacia, caraDe } from './nucleo-malla.js?v=2.10';
+import { desde, hacia, caraDe } from './nucleo-malla.js?v=2.12';
 import { limpiarDientes } from './nucleo-seleccion.js?v=2.10';
 
 function areaCara(m, f) {

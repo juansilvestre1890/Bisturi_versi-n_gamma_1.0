@@ -4,11 +4,11 @@
 // 2. Cada bucle del borde se cierra con una tapa compartida por las dos piezas.
 // 3. Se comprueba que las tapas queden dentro del sólido y sin cruces, que cada
 //    pieza sea un sólido cerrado y que el volumen se conserve.
-import { analizar, topologia, componentes, extraer, limites, desde, hacia } from './nucleo-malla.js?v=2.10';
+import { analizar, topologia, componentes, extraer, limites, desde, hacia } from './nucleo-malla.js?v=2.12';
 import { regularizar, contornos, agujeros } from './nucleo-seleccion.js?v=2.10';
 import { tapaRadial, tapaProyectada, faldon, planoDe } from './nucleo-tapa.js?v=2.10';
 import { limpiarSeleccion, suavizarBorde } from './nucleo-autocorreccion.js?v=2.10';
-import { volumen } from './nucleo-malla.js?v=2.10';
+import { volumen } from './nucleo-malla.js?v=2.12';
 import { Rejilla, cajaTri, trianglosCruzan, entraHaciaDentro } from './nucleo-validar.js?v=2.10';
 
 // Las caras sin color (tapas) toman el color más frecuente de la pieza.

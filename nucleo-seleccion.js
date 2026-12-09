@@ -1,5 +1,5 @@
 // Selección por caras: mask[f] = 1 si la cara está marcada.
-import { caraDe, desde, hacia } from './nucleo-malla.js?v=2.10';
+import { caraDe, desde, hacia } from './nucleo-malla.js?v=2.12';
 
 // Pincel: marca las caras conectadas a f0 cuyo centroide está dentro del radio.
 // Avanzar por vecindad evita pintar la cara opuesta de una pared delgada.

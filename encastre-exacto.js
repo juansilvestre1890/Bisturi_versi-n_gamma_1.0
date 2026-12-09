@@ -2,7 +2,7 @@
 // La tapa del corte se vuelve a triangular dejando la huella de cada encaje como hueco,
 // y se añade un prisma recto a lo largo de la normal: saliente (pasador) o hacia dentro
 // (alojamiento). El resultado es cerrado por construcción y se comprueba antes de devolverlo.
-import { soldar, orientar, analizar, volumen, componentes, topologia, extraer } from './nucleo-malla.js?v=2.10';
+import { soldar, orientar, analizar, volumen, componentes, topologia, extraer } from './nucleo-malla.js?v=2.12';
 import earcut from './earcut.js';
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];

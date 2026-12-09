@@ -27,14 +27,14 @@ import {recoverBedLayout,assertBedLayoutRoundTrip} from './bed-project-roundtrip
 import {bedViewTransition,captureBedPlacementState} from './bed-view-switch.js';
 import {sliceMeshByWorldPlane} from './plane-cut.js?v=20261204c';
 import {setupCortePlano} from './corte-plano.js?v=20261204a';
-import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261207c';
-import {setupBisturiMagnetico} from './bisturi-magnetico.js?v=20261207c';
-import {setupBisturiCurvo,setupBisturiCuna} from './bisturi-curvo.js?v=20261204a';
-import {setupBisturi} from './bisturi-herramientas.js?v=20261204a';
+import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261208q';
+import {setupBisturiMagnetico} from './bisturi-magnetico.js?v=20261208q';
+import {setupBisturiCurvo,setupBisturiCuna} from './bisturi-curvo.js?v=20261208a';
+import {setupBisturi} from './bisturi-herramientas.js?v=20261208a';
 import {repararUnionesT} from './mesh-tjunction.js?v=20261108o';
 import {cruzaCuadrado,pegarFuera} from './plano-finito.js?v=20261108p';
 import {detectarZona} from './bisturi-auto.js?v=20261108o';
-import {orientar as orientarNucleo,soldar as soldarNucleo} from './nucleo-malla.js?v=2.10';
+import {orientar as orientarNucleo,soldar as soldarNucleo} from './nucleo-malla.js?v=2.12';
 import {cortarPorSeleccion} from './nucleo-corte.js?v=2.10';
 import {buildSelectionCaps,appendCap} from './surface-cap.js';
 import {analyzeMeshGeometry} from './mesh-quality.js';
@@ -71,14 +71,18 @@ import {zipComprimido} from './nucleo-exportar.js?v=20261128d';
 import {STLExporter} from 'https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/exporters/STLExporter.js/+esm';
 const $=id=>document.getElementById(id),viewport=$('viewport');
 let csgPromise=null;
+let csgConManifold=null;
 async function loadCSG(){
   const button=$('pegApplyBtn');button.disabled=true;
   try{
     if(!csgPromise)csgPromise=import('three-bvh-csg').catch(()=>import('https://cdn.jsdelivr.net/npm/three-bvh-csg@0.0.17/+esm')).catch(error=>{csgPromise=null;throw error});
     const module=await csgPromise;
     if(!module.Brush||!module.Evaluator||module.ADDITION===undefined||module.SUBTRACTION===undefined)throw Error('Módulo CSG incompleto.');
-    return module;
-  }catch(error){csgPromise=null;throw Error('No se pudo cargar el motor de encajes. Comprueba la conexión e inténtalo de nuevo.');}
+    // Manifold: las operaciones entre sólidos van con Manifold (rápido y deja la malla cerrada); si no se
+    // puede (malla abierta, o no se pudo cargar), con el motor de siempre.
+    if(!csgConManifold){try{const nm=await import('./nucleo-manifold.js?v=20261208d');await nm.cargarManifold();csgConManifold={...module,Evaluator:nm.evaluadorConManifold(THREE,module)}}catch(e){console.warn('Manifold no disponible:',e);csgConManifold=module}}
+    return csgConManifold;
+  }catch(error){csgPromise=null;csgConManifold=null;throw Error('No se pudo cargar el motor de encajes. Comprueba la conexión e inténtalo de nuevo.');}
   finally{button.disabled=false;}
 }
 const scene=new THREE.Scene();scene.background=new THREE.Color('#0a1a2e');
@@ -1304,7 +1308,7 @@ function download(data,name,mime){return guardarArchivos([{blob:aBlob(data,mime)
 const SIMP_DESDE=Infinity,SIMP_TOLERANCIA=.0005,SIMP_MINIMO=80000;
 let trabajadorSimp=null,simpId=0;
 function simplificarGeometria(geo,objetivo,alAvanzar){
- trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261207c',import.meta.url),{type:'module'});
+ trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261208q',import.meta.url),{type:'module'});
  const id=++simpId,pos=geo.attributes.position,col=geo.attributes.color;
  const P=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){P[3*i]=pos.getX(i);P[3*i+1]=pos.getY(i);P[3*i+2]=pos.getZ(i)}
  let C=null;if(col){C=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){C[3*i]=col.getX(i);C[3*i+1]=col.getY(i);C[3*i+2]=col.getZ(i)}}
@@ -1386,6 +1390,8 @@ async function loadFile(files,{original=false,agregar=false}={}){if(!files?.leng
   else if(ext==='3mf'){object=new ThreeMFLoader().parse(buf);object.rotateX(-Math.PI/2)}// STL y 3MF traen Z hacia arriba (como Bambu): se ponen de pie
   else throw Error('Formato no admitido');
   if(!original)simp=await simplificarAuto(object);
+  // Tamaño deseado: se pregunta al subir (al reabrir el original sin optimizar se repite la misma escala).
+  {const k=original&&escalaUltima?escalaUltima:await preguntarTamano(object,file.name.replace(/\.[^.]+$/,''));escalaUltima=k;if(k!==1){object.scale.multiplyScalar(k);object.updateMatrixWorld(true)}}
   const marcaUndo=undo.length;prepare(object,file.name.replace(/\.[^.]+$/,''),agregar);
   if(simp)avisoSimplificado(simp,files,agregar?()=>{if(undo.length>marcaUndo){redo=[];restore(undo.pop())}loadFile(files,{original:true,agregar:true})}:null);
   if(ext==='obj'&&bundle.mtl)status(`${meshes.length} malla(s) cargadas con materiales OBJ locales.${missingTextures?.size?' Faltan texturas: '+[...missingTextures].join(', ')+'.':''} Revisa el diagnóstico antes de cortar.`);
@@ -2679,11 +2685,13 @@ $('cutOrientation').onchange=()=>{$('cutAngles').hidden=$('cutOrientation').valu
 $('resetView').onclick=fit;$('undoBtn').onclick=undoStep;$('redoBtn').onclick=redoStep;document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redoStep():undoStep()}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();redoStep()}});
 // La comprobación es topológica: no analiza espesor de pared, autointersecciones ni tolerancias.
 let meshQualityLast=[];
+// Tolerancia del revisor relativa al tamaño de la pieza (un modelo puede venir en metros o en milímetros).
+function tolRevisor(g){if(!g.boundingBox)g.computeBoundingBox();const d=g.boundingBox.getSize(new THREE.Vector3()).length()||1;return Math.min(1e-6,d*1e-7)}
 function runMeshQuality(){
   const host=$('qualityResults');host.replaceChildren();meshQualityLast=[];
   if(!meshes.length){host.textContent='No hay mallas para revisar.';return}
   for(const mesh of meshes){
-    const data=analyzeMeshGeometry(mesh.geometry);meshQualityLast.push({mesh:mesh.name,result:data});
+    const data=analyzeMeshGeometry(mesh.geometry,{tolerance:tolRevisor(mesh.geometry),maxTriangles:4000000,degenerateEdges:true});meshQualityLast.push({mesh:mesh.name,result:data});
     const div=document.createElement('div');div.className='quality-item';
     const label=document.createElement('strong');label.textContent=(data.ok?'✓ ':'⚠ ')+mesh.name;
     const detail=document.createElement('span');
@@ -2703,6 +2711,28 @@ function problemasDe(mesh){
   const q=analyzeMeshGeometry(mesh.geometry,{tolerance:1e-6,maxTriangles:4000000,degenerateEdges:true});
   const r=q.level==='unknown'?null:{q,n:q.boundary+q.nonManifold+q.winding};
   analisisCache.set(mesh.geometry,r);return r;
+}
+// Al subir un modelo: muestra su tamaño (X × Y × Z) y pide la altura deseada; todo se escala en proporción.
+// Devuelve el factor de escala (1 = dejarlo como está). Se supone que el archivo viene en milímetros.
+let escalaUltima=1;
+function preguntarTamano(object,nombre){
+  object.updateMatrixWorld(true);const caja=new THREE.Box3().setFromObject(object);if(caja.isEmpty())return Promise.resolve(1);
+  const t=caja.getSize(new THREE.Vector3());if(!(t.y>0))return Promise.resolve(1);
+  const enCm=unidadMedida()==='cm',u=enCm?'cm':'mm',f=v=>(enCm?v/10:v).toLocaleString('es',{maximumFractionDigits:enCm?2:1});
+  return new Promise(resolve=>{
+    let listo=false;const fin=(k,fondo)=>{if(listo)return;listo=true;fondo.remove();resolve(k)};
+    let campo,info;
+    const leer=()=>{if(campo.value===campo.dataset.inicial)return 1;const v=Number(String(campo.value).replace(',','.'));return v>0&&Number.isFinite(v)?(enCm?v*10:v)/t.y:null};
+    const aplicar=(b,{fondo})=>{const k=leer();if(!k){campo.focus();info.textContent=`Escribe una altura válida en ${enCm?'centímetros':'milímetros'}.`;return}fin(k,fondo);status(`Altura ajustada a ${campo.value} ${u}: ${f(t.x*k)} × ${f(t.z*k)} × ${f(t.y*k)} ${u} (ancho × fondo × alto).`)};
+    const fondo=ventana({titulo:'¿De qué tamaño lo quieres?',texto:[`«${nombre}» mide ${f(t.x)} × ${f(t.z)} × ${f(t.y)} ${u} (ancho × fondo × alto).`,'Escribe la altura que quieres; el ancho y el fondo cambian en proporción.'],
+      botones:[{texto:'Aplicar',accion:aplicar},{texto:'Dejar como está',secundario:true,accion:(b,{fondo})=>fin(1,fondo)}]});
+    const p=fondo.querySelector('.ventana-texto'),fila=document.createElement('label');fila.className='ventana-tam';
+    fila.append(`Altura (${u}) `);campo=document.createElement('input');campo.type='number';campo.min='0.1';campo.step=enCm?'0.1':'1';campo.inputMode='decimal';const inicial=String(Number((enCm?t.y/10:t.y).toPrecision(4)));campo.value=inicial;campo.dataset.inicial=inicial;fila.append(campo);
+    info=document.createElement('p');info.className='ventana-tam-info';
+    const mostrar=()=>{const k=leer();info.textContent=k===1?(t.y<10?'Es muy pequeño: quizá el archivo está en metros o centímetros. Escribe la altura real que quieres.':''):k?`Quedará en ${f(t.x*k)} × ${f(t.z*k)} × ${f(t.y*k)} ${u} (${Math.round(k*100)}\u00a0%).`:''};
+    campo.oninput=mostrar;campo.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();aplicar(null,{fondo})}else if(e.key==='Escape'){e.preventDefault();fin(1,fondo)}};
+    p.append(fila,info);mostrar();setTimeout(()=>{campo.focus();campo.select()},30);
+  });
 }
 function ventana({titulo,texto,botones}){
   document.querySelector('.ventana-fondo')?.remove();
@@ -2751,7 +2781,7 @@ function diagnoseAfterImport(){
   // Se rechazan las mallas con las que no se puede trabajar: sin triángulos o con datos inválidos.
   const inservibles=[];
   for(const m of [...meshes]){
-    let q;try{q=analyzeMeshGeometry(m.geometry,{tolerance:1e-6,maxTriangles:4000000})}catch(e){q={triangles:0,invalid:1}}
+    let q;try{q=analyzeMeshGeometry(m.geometry,{tolerance:tolRevisor(m.geometry),maxTriangles:4000000,degenerateEdges:true})}catch(e){q={triangles:0,invalid:1}}
     if(!q.triangles||q.invalid||q.level==='error'){inservibles.push(m.name);m.removeFromParent();meshes.splice(meshes.indexOf(m),1)}
   }
   if(inservibles.length&&!meshes.length){

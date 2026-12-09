@@ -3,7 +3,7 @@
 // (uniones en T y bordes casi pegados) → orientar las caras hacia fuera → cerrar agujeros.
 // Conserva los materiales (grupos). Las partes con aristas compartidas por más de dos caras
 // se orientan pero no se les cierran agujeros, y se informa de ello.
-import { soldar, topologia, componentes, orientar, extraer } from './nucleo-malla.js?v=2.10';
+import { soldar, topologia, componentes, orientar, extraer } from './nucleo-malla.js?v=2.12';
 import { cerrarAgujeros } from './nucleo-corte.js?v=20261108o';
 
 // Ceder el control (para que se vea el progreso) solo vale la pena en mallas grandes:

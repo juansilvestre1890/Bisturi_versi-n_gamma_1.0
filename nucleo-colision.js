@@ -4,7 +4,7 @@
 // en contacto) NO cuenta como choque: las piezas recién cortadas se pueden
 // separar en la dirección libre y deslizar una sobre otra.
 import { Rejilla, cajaTri } from './nucleo-validar.js?v=2.10';
-import { limites } from './nucleo-malla.js?v=2.10';
+import { limites } from './nucleo-malla.js?v=2.12';
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];

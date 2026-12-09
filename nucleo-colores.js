@@ -5,7 +5,7 @@
 // malla original por fuera. Las piezas encajan entre sí como un rompecabezas.
 // Exactitud: la del tamaño de vóxel (≈ 1,25 × boquilla) en las uniones internas.
 
-import { topologia, componentes } from './nucleo-malla.js?v=2.10';
+import { topologia, componentes } from './nucleo-malla.js?v=2.12';
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];

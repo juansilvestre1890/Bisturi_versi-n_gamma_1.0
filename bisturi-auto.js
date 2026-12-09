@@ -3,7 +3,7 @@
 //  2) Una zona de otro color (material o color de vértice).
 //  3) Una zona rodeada por un surco: aristas cóncavas marcadas donde la parte se apoya.
 // Devuelve la máscara de caras y el modo, o null si no encuentra nada claro.
-import { soldar, topologia, componentes } from './nucleo-malla.js?v=2.10';
+import { soldar, topologia, componentes } from './nucleo-malla.js?v=2.12';
 
 export function detectarZona({ sopa, col, proyectar, poligono, interior, borde, centro }) {
   const nfS = sopa.length / 9;
