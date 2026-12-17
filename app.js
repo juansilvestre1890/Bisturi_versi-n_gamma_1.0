@@ -1774,6 +1774,20 @@ function soupInFrame(mesh,M){
   for(let i=0;i<n;i++){const k=idx?idx.getX(i):i,x=p.getX(k),y=p.getY(k),z=p.getZ(k);out[3*i]=e[0]*x+e[4]*y+e[8]*z+e[12];out[3*i+1]=e[1]*x+e[5]*y+e[9]*z+e[13];out[3*i+2]=e[2]*x+e[6]*y+e[10]*z+e[14];}
   return out;
 }
+// Normales con pliegue: la luz se suaviza entre caras casi planas, pero no a través de esquinas marcadas
+// (por ejemplo, el borde de un hueco). Así los bordes con triángulos muy finos no se ven con «estrellas».
+// Solo cambia cómo se ve; la forma de la pieza es la misma.
+function normalesConPliegue(geo,grados=40){
+  const g=geo.index?geo.toNonIndexed():geo;if(g!==geo)geo.dispose();
+  const P=g.attributes.position.array,nv=P.length/3,nf=nv/3,FN=new Float32Array(nf*3),lim=Math.cos(grados*Math.PI/180);
+  for(let f=0;f<nf;f++){const a=9*f,ux=P[a+3]-P[a],uy=P[a+4]-P[a+1],uz=P[a+5]-P[a+2],wx=P[a+6]-P[a],wy=P[a+7]-P[a+1],wz=P[a+8]-P[a+2];FN[3*f]=uy*wz-uz*wy;FN[3*f+1]=uz*wx-ux*wz;FN[3*f+2]=ux*wy-uy*wx}
+  const grupo=new Map();for(let v=0;v<nv;v++){const k=P[3*v]+','+P[3*v+1]+','+P[3*v+2];let l=grupo.get(k);if(!l)grupo.set(k,l=[]);l.push(v)}
+  const N=new Float32Array(nv*3);
+  for(const l of grupo.values())for(const v of l){const f=(v/3)|0,fx=FN[3*f],fy=FN[3*f+1],fz=FN[3*f+2],lf=Math.hypot(fx,fy,fz)||1;let x=0,y=0,z=0;
+    for(const w of l){const h=(w/3)|0,hx=FN[3*h],hy=FN[3*h+1],hz=FN[3*h+2],lh=Math.hypot(hx,hy,hz)||1;if((fx*hx+fy*hy+fz*hz)/(lf*lh)>=lim){x+=hx;y+=hy;z+=hz}}
+    const ln=Math.hypot(x,y,z)||1;N[3*v]=x/ln;N[3*v+1]=y/ln;N[3*v+2]=z/ln}
+  g.setAttribute('normal',new THREE.BufferAttribute(N,3));return g;
+}
 function geometryFromSoup(sopa,col,inv){
   const nf=sopa.length/9,order=Array.from({length:nf},(_,i)=>i);order.sort((a,b)=>col[a]-col[b]);
   const out=new Float32Array(nf*9),e=inv.elements,g=new THREE.BufferGeometry();
@@ -4495,7 +4509,7 @@ async function restarIncrustadas(lista){
         r.geo.dispose?.()}
       if(ok){geo=ok.geo;mat=ok.mat;alguna=true}else fallos++}
     if(!alguna)continue;
-    geo.computeVertexNormals();geo.computeBoundingBox();L.m.geometry=geo;L.m.material=mat;originalMaterials.set(L.m.uuid,mat);hechos++;
+    geo=normalesConPliegue(geo,40);geo.computeBoundingBox();L.m.geometry=geo;L.m.material=mat;originalMaterials.set(L.m.uuid,mat);hechos++;
   }
   }finally{espera(false)}
   applyVisualState();updateList();updateStats();
