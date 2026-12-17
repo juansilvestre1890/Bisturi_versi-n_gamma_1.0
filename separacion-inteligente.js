@@ -5,17 +5,15 @@
 //    «Nueva pieza».
 // 3) «Separar» corta exactamente por el borde entre colores y deja piezas cerradas
 //    («Objeto 1», «Objeto 2»…); «Cancelar» deja el modelo como estaba.
-import { soldar, topologia as topologiaBase, componentes, orientar, extraer, centroides } from './nucleo-malla.js?v=2.12';
-// La misma malla se consulta muchas veces (bordes de cada zona, llaves, falda…): se guarda su vecindad.
+import { soldar, topologia as topologiaBase, componentes, orientar, extraer, centroides, analizar } from './nucleo-malla.js?v=2.12';
+// La misma malla se consulta muchas veces: se guarda su vecindad en vez de recalcularla.
 const _topo = new WeakMap();
 function topologia(m) { const k = m.tri, r = _topo.get(k); if (r && r.n === k.length && r.p === m.pos) return r.t; const t = topologiaBase(m); _topo.set(k, { n: k.length, p: m.pos, t }); return t; }
 import { pincel } from './nucleo-seleccion.js?v=2.10';
 import { cortarPorSeleccion, cerrarAgujeros } from './nucleo-corte.js?v=2.10';
 import { cortarPorPlano } from './nucleo-plano.js?v=2.10';
+import { crearGrosor } from './grosor.js?v=20261216a';
 import { pegarFuera, cruzaCuadrado } from './plano-finito.js?v=20261108p';
-import { analizar } from './nucleo-malla.js?v=2.12';
-import earcut, { deviation } from './earcut.js';
-import { separarVoxeles } from './separar-voxeles.js?v=20261208l';
 
 // 32 colores bien distintos entre sí (claros, oscuros y medios de cada tono).
 const PALETA = [0xff6b6b, 0x4ecdc4, 0xffd166, 0x9b5de5, 0x06d6a0, 0xf78c6b, 0x118ab2, 0xef476f, 0xa7c957, 0xffa3e1, 0x8d99ae, 0xe9c46a, 0x00bbf9, 0xc77dff, 0x90be6d, 0xff9f1c,
@@ -203,12 +201,161 @@ export function profundidadAuto(m, mask) {
   return d;
 }
 
-// ===================== Corte plano local =====================
-// Lo que hace bien el corte plano, llevado a la separación: si la tapa normal no se puede cerrar,
-// se mira cada borde de la zona. Si un borde es casi plano (cuello, muñeca, cintura, tobillo), se
-// corta con ese plano, solo en esa zona (las secciones fuera del cuadrado se vuelven a pegar).
-// La tapa sale plana y es la misma para las dos piezas, así que encajan y quedan cerradas.
-// Si algún borde se ondula demasiado o el resultado no queda limpio, devuelve null y se usa la cuña.
+// ===================== Corte curvo para islas (ojos, botones…) =====================
+// Una zona de color rodeada por otra (un ojo en la cara) sale como un «botón»: por fuera el contorno es una
+// elipse suave ajustada a lo pintado, y por detrás un cuenco curvo. El hueco que queda en la otra pieza
+// tiene la misma forma, así la pieza entra justa y se centra sola. Se hace con Manifold (sólidos exactos).
+// Devuelve null si la zona no es una isla redondeada o si algo no queda bien (se sigue con la tapa).
+let _NM = null;
+async function manifoldParaCortes() {
+  if (_NM === false) return null;
+  if (_NM) return _NM;
+  try { const nm = await import('./nucleo-manifold.js?v=20261208d'); await nm.cargarManifold(); _NM = nm; return nm; } catch (e) { _NM = false; return null; }
+}
+function normalCara(P, T, f) {
+  const a = 3 * T[3 * f], b = 3 * T[3 * f + 1], c = 3 * T[3 * f + 2];
+  const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+  return [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]; // longitud = 2·área
+}
+// Cada parte suelta de la máscara (dos ojos del mismo color = dos partes).
+function partesMascara(m, mask) {
+  const G = topologia(m).gemela, id = new Int32Array(mask.length).fill(-1), partes = [];
+  for (let f0 = 0; f0 < mask.length; f0++) {
+    if (!mask[f0] || id[f0] >= 0) continue;
+    const k = partes.length, lista = [f0]; id[f0] = k;
+    for (let i = 0; i < lista.length; i++) { const f = lista[i]; for (let j = 0; j < 3; j++) { const g = G[3 * f + j]; if (g < 0) continue; const h = (g / 3) | 0; if (mask[h] && id[h] < 0) { id[h] = k; lista.push(h); } } }
+    partes.push(lista);
+  }
+  return partes;
+}
+// Analiza una isla y devuelve el cuenco que la saca, o null.
+function cuencoDeIsla(m, caras, diag) {
+  const P = m.pos, T = m.tri, sub = new Uint8Array(T.length / 3); for (const f of caras) sub[f] = 1;
+  const bucles = bordesZona(m, sub); if (!bucles || bucles.length !== 1) return null;
+  const B = bucles[0]; if (B.length < 8) return null;
+  // Dirección de salida: normal media de la zona (hacia fuera).
+  let n = [0, 0, 0], area = 0; for (const f of caras) { const q = normalCara(P, T, f); n[0] += q[0]; n[1] += q[1]; n[2] += q[2]; area += Math.hypot(...q) / 2; }
+  const ln = Math.hypot(...n); if (!(ln > 0)) return null; n = n.map(x => x / ln);
+  // La zona tiene que mirar hacia fuera casi entera (si no, no se podría sacar en esa dirección).
+  let atras = 0; for (const f of caras) { const q = normalCara(P, T, f), l = Math.hypot(...q); if (l > 0 && (q[0] * n[0] + q[1] * n[1] + q[2] * n[2]) / l < 0.1) atras += l / 2; }
+  if (atras > 0.08 * area) return null;
+  // Ejes del plano y elipse ajustada al contorno (momentos pesados por la longitud de cada tramo).
+  const a0 = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+  let u = [n[1] * a0[2] - n[2] * a0[1], n[2] * a0[0] - n[0] * a0[2], n[0] * a0[1] - n[1] * a0[0]]; const lu = Math.hypot(...u); u = u.map(x => x / lu);
+  const w = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+  const pts = B.map(v => [P[3 * v], P[3 * v + 1], P[3 * v + 2]]);
+  let L = 0, cx = 0, cy = 0, cz = 0; const seg = [];
+  for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length], l = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]); seg.push(l); L += l; cx += l * (p[0] + q[0]) / 2; cy += l * (p[1] + q[1]) / 2; cz += l * (p[2] + q[2]) / 2; }
+  const c = [cx / L, cy / L, cz / L];
+  const uv = pts.map(p => { const d = [p[0] - c[0], p[1] - c[1], p[2] - c[2]]; return [d[0] * u[0] + d[1] * u[1] + d[2] * u[2], d[0] * w[0] + d[1] * w[1] + d[2] * w[2], d[0] * n[0] + d[1] * n[1] + d[2] * n[2]]; });
+  let sxx = 0, sxy = 0, syy = 0, mx = 0, my = 0;
+  for (let i = 0; i < uv.length; i++) { const p = uv[i], q = uv[(i + 1) % uv.length], l = seg[i], x = (p[0] + q[0]) / 2, y = (p[1] + q[1]) / 2; mx += l * x; my += l * y; }
+  mx /= L; my /= L;
+  for (let i = 0; i < uv.length; i++) { const p = uv[i], q = uv[(i + 1) % uv.length], l = seg[i], x = (p[0] + q[0]) / 2 - mx, y = (p[1] + q[1]) / 2 - my; sxx += l * x * x; sxy += l * x * y; syy += l * y * y; }
+  sxx /= L; sxy /= L; syy /= L;
+  const tr = sxx + syy, det = sxx * syy - sxy * sxy, disc = Math.sqrt(Math.max(0, tr * tr / 4 - det)), l1 = tr / 2 + disc, l2 = tr / 2 - disc;
+  if (!(l2 > 0)) return null;
+  const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy), ca = Math.cos(ang), sa = Math.sin(ang);
+  let ra = Math.sqrt(2 * l1), rb = Math.sqrt(2 * l2);
+  // Escala para que la elipse pase por el contorno en promedio, y error del ajuste.
+  const rel = uv.map(p => { const x = p[0] - mx, y = p[1] - my, X = x * ca + y * sa, Y = -x * sa + y * ca; return Math.hypot(X / ra, Y / rb); });
+  const media = rel.reduce((s, x) => s + x, 0) / rel.length; ra *= media; rb *= media;
+  const err = rel.reduce((s, x) => s + Math.abs(x / media - 1), 0) / rel.length;
+  if (err > 0.12 || rb / ra < 0.25) return null;
+  if (Math.max(ra, rb) > 0.3 * diag) return null; // demasiado grande para ser una isla
+  // Centro y ejes finales de la elipse.
+  const C = [c[0] + mx * u[0] + my * w[0], c[1] + mx * u[1] + my * w[1], c[2] + mx * u[2] + my * w[2]];
+  const ea = [ca * u[0] + sa * w[0], ca * u[1] + sa * w[1], ca * u[2] + sa * w[2]], eb = [n[1] * ea[2] - n[2] * ea[1], n[2] * ea[0] - n[0] * ea[2], n[0] * ea[1] - n[1] * ea[0]];
+  // Profundidad: por debajo del punto más hundido de la zona, más un grosor imprimible.
+  let hmin = 0, hmax = 0; for (const f of caras) for (let j = 0; j < 3; j++) { const v = 3 * T[3 * f + j], h = (P[v] - C[0]) * n[0] + (P[v + 1] - C[1]) * n[1] + (P[v + 2] - C[2]) * n[2]; if (h < hmin) hmin = h; if (h > hmax) hmax = h; }
+  const grosor = Math.max(0.35 * Math.min(ra, rb), 0.006 * diag);
+  return { C, ea, eb, n, ra, rb, prof: -hmin + grosor, alto: hmax + 0.05 * diag + grosor, err, area };
+}
+function solidoCuenco(nm, k) {
+  const W = nm.manifoldW(), seg = 96;
+  // Cilindro elíptico desde el plano hacia fuera + medio elipsoide hacia dentro (se unen sin escalón).
+  const cil = W.Manifold.cylinder(1, 1, 1, seg, false), cilE = cil.scale([k.ra, k.rb, k.alto]); cil.delete();
+  const esf = W.Manifold.sphere(1, seg), esfE = esf.scale([k.ra, k.rb, k.prof]); esf.delete();
+  const K = cilE.add(esfE); cilE.delete(); esfE.delete();
+  const M = [k.ea[0], k.ea[1], k.ea[2], 0, k.eb[0], k.eb[1], k.eb[2], 0, k.n[0], k.n[1], k.n[2], 0, k.C[0], k.C[1], k.C[2], 1];
+  const R = K.transform(M); K.delete(); return R;
+}
+const masFrecuente = arr => { const c = new Map(); let mejor = arr[0], nm = 0; for (const x of arr) { const k = (c.get(x) || 0) + 1; c.set(x, k); if (k > nm) { nm = k; mejor = x; } } return mejor; };
+// Une dos mallas en una (sin soldar: quedan como partes separadas de la misma pieza).
+function juntarMallas(a, ca, b, cb) {
+  const nv = a.pos.length / 3, pos = new Float32Array(a.pos.length + b.pos.length), tri = new Uint32Array(a.tri.length + b.tri.length), col = new Int16Array(ca.length + cb.length);
+  pos.set(a.pos); pos.set(b.pos, a.pos.length); tri.set(a.tri); for (let i = 0; i < b.tri.length; i++) tri[a.tri.length + i] = b.tri[i] + nv; col.set(ca); col.set(cb, ca.length);
+  return { malla: { pos, tri }, col };
+}
+export async function corteIsla(mallaTodo, maskTodo, colTodo, L) {
+  // Primero lo rápido: ¿cada parte de la zona es una isla redondeada? (si no, ni se carga Manifold)
+  {
+    const pt = partesMascara(mallaTodo, maskTodo); if (!pt.length || pt.length > 8) return null;
+    let a = [Infinity, Infinity, Infinity], b = [-Infinity, -Infinity, -Infinity]; const P = mallaTodo.pos;
+    for (let i = 0; i < P.length; i++) { const k = i % 3; if (P[i] < a[k]) a[k] = P[i]; if (P[i] > b[k]) b[k] = P[i]; }
+    const dg = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    if (pt.some(c => !cuencoDeIsla(mallaTodo, c, dg))) return null;
+  }
+  const nm = await manifoldParaCortes(); if (!nm) return null;
+  // Solo se trabaja con las partes sueltas que tocan la zona (las demás quedan igual): Manifold necesita
+  // una malla cerrada, y así un defecto en otra parte del modelo no impide el corte.
+  const comp = componentes(mallaTodo, topologia(mallaTodo)), tocadas = new Set();
+  for (let f = 0; f < maskTodo.length; f++) if (maskTodo[f]) tocadas.add(comp.id[f]);
+  if (tocadas.size > 8) return null;
+  const enA = [], enB = []; for (let f = 0; f < maskTodo.length; f++) (tocadas.has(comp.id[f]) ? enA : enB).push(f);
+  let malla = extraer(mallaTodo.pos, mallaTodo.tri, enA), col = Int16Array.from(enA, f => colTodo[f]), mask = Uint8Array.from(enA, f => maskTodo[f]);
+  const otras = enB.length ? { malla: extraer(mallaTodo.pos, mallaTodo.tri, enB), col: Int16Array.from(enB, f => colTodo[f]) } : null;
+  if (!analizar(malla).cerrada) {
+    // Pequeños defectos (vértices repetidos, triángulos sin área): se suelda y se vuelve a probar.
+    const sd = soldar(sopaDe(malla), 1e-6 * Math.cbrt(Math.abs(analizar(malla).volumen) || 1));
+    const or = sd.origen ? sd : null;
+    if (!or || !analizar(sd.malla).cerrada) { if (globalThis.__dbgV) console.log('isla: la parte no está cerrada', JSON.stringify(analizar(malla)).slice(0, 160)); return null; }
+    col = Int16Array.from(sd.origen, f => col[f]); mask = Uint8Array.from(sd.origen, f => mask[f]); malla = sd.malla;
+  }
+  const partes = partesMascara(malla, mask); if (!partes.length || partes.length > 8) return null;
+  let mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < malla.pos.length; i++) { const k = i % 3; if (malla.pos[i] < mn[k]) mn[k] = malla.pos[i]; if (malla.pos[i] > mx[k]) mx[k] = malla.pos[i]; }
+  const diag = Math.hypot(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]);
+  const cuencos = partes.map(c => cuencoDeIsla(malla, c, diag)); if (cuencos.some(k => !k)) return null;
+  // Colores: la pieza lleva el color de la zona; el hueco, el de lo que la rodea.
+  const T = malla.tri, G = topologia(malla).gemela, fuera = [];
+  for (let h = 0; h < T.length; h++) { const f = (h / 3) | 0, g = G[h]; if (mask[f] && g >= 0 && !mask[(g / 3) | 0]) fuera.push(col[(g / 3) | 0]); }
+  const colPieza = masFrecuente(Array.from(partes[0], f => col[f])), colHueco = fuera.length ? masFrecuente(fuera) : colPieza;
+  const MARCA = -32768, piezas = [];
+  let resto = { pos: malla.pos, tri: malla.tri }, restoCol = col;
+  const contar = mm => componentes(mm, topologiaBase(mm)).n;
+  const compAntes = contar(resto);
+  for (let i = 0; i < partes.length; i++) {
+    const k = cuencos[i]; let K = null;
+    try {
+      K = solidoCuenco(nm, k);
+      const dentro = nm.operarConColor(resto, restoCol, K, MARCA, 'interseccion');
+      const fueraM = nm.operarConColor(resto, restoCol, K, MARCA, 'resta');
+      K.delete(); K = null;
+      const pz = { pos: dentro.pos, tri: dentro.tri }, rs = { pos: fueraM.pos, tri: fueraM.tri };
+      if (!pz.tri.length || !rs.tri.length) return null;
+      if (contar(pz) !== 1 || contar(rs) !== compAntes) return null;
+      if (!analizar(pz).cerrada || !analizar(rs).cerrada) return null;
+      // La pieza solo debe llevarse la zona pintada (y lo que esté dentro de ella), no otra parte del modelo.
+      let suya = 0, ajena = 0; const P2 = dentro.pos, T2 = dentro.tri;
+      for (let f = 0; f < T2.length / 3; f++) { const c = dentro.color[f]; if (c === MARCA) continue; const a = Math.hypot(...normalCara(P2, T2, f)) / 2; if (((c / 64) | 0) === L) suya += a; else ajena += a; }
+      if (suya < 0.8 * k.area || ajena > 0.35 * k.area) return null;
+      for (let f = 0; f < dentro.color.length; f++) if (dentro.color[f] === MARCA) dentro.color[f] = colPieza;
+      for (let f = 0; f < fueraM.color.length; f++) if (fueraM.color[f] === MARCA) fueraM.color[f] = colHueco;
+      piezas.push({ lado: 'seleccion', malla: pz, color: dentro.color });
+      resto = rs; restoCol = fueraM.color;
+      if (globalThis.__dbgV) console.log('isla', L, 'elipse', k.ra.toFixed(4), k.rb.toFixed(4), 'error', k.err.toFixed(3), 'prof', k.prof.toFixed(4), 'C', k.C.map(x => x.toFixed(4)).join(','), 'n', k.n.map(x => x.toFixed(3)).join(','));
+    } catch (e) { if (K) K.delete(); if (globalThis.__dbgV) { console.log('isla falló', e.message); globalThis.__islaFallo = resto; } return null; }
+  }
+  // Lo pintado que quedó fuera de la elipse (los bordes irregulares de la pintura) pasa al color de alrededor:
+  // si no, se intentaría separar como trocitos sueltos.
+  for (let f = 0; f < restoCol.length; f++) if (((restoCol[f] / 64) | 0) === L) restoCol[f] = colHueco;
+  if (otras) { const j = juntarMallas(resto, restoCol, otras.malla, otras.col); resto = j.malla; restoCol = j.col; }
+  piezas.push({ lado: 'resto', malla: resto, color: restoCol });
+  return { piezas, metodo: 'isla curva' };
+}
+
+// ===================== Corte con plano (respaldo) =====================
 export function bordesZona(m, mask) {
   const T = m.tri, G = topologia(m).gemela, sig = new Map();
   for (let h = 0; h < T.length; h++) {
@@ -304,7 +451,7 @@ function mejorPlano(malla, mask, b, pl0, caras) {
 }
 // flexible: también acepta bordes ondulados (hasta tolMax); el corte sigue el plano que más coincide con la
 // pintura y se rechaza si pasa a la pieza vecina más de maxError del área pintada.
-export function cortePlanoLocal(malla, mask, col, L, { tol = .12, flexible = false, tolMax = .3, maxError = .1 } = {}) {
+export function cortePlanoLocal(malla, mask, col, L, { tol = .12, flexible = false, tolMax = .3, maxError = .1, maxAjeno = Infinity } = {}) {
   const bucles = bordesZona(malla, mask); if (!bucles || !bucles.length || bucles.length > 12) return null;
   const planos = []; let caras = null, optimizado = false;
   for (const b of bucles) {
@@ -367,427 +514,11 @@ export function cortePlanoLocal(malla, mask, col, L, { tol = .12, flexible = fal
   // Con plano optimizado: la superficie que cambia de pieza no puede pasar del límite.
   const error = (Math.max(0, zonaTot - zonaSel) + ajeno) / zonaTot; globalThis.__errPlano = error;
   if (optimizado && error > maxError) return null;
+  if (ajeno > maxAjeno * zonaTot) return null;
   return { piezas: out, metodo: optimizado ? 'plano optimizado' : 'plano local', planos: planos.length, error };
 }
 
-// ===================== Falda con fondo plano =====================
-// Para bordes ondulados (cuello de una chaqueta, borde de una manga): de cada tramo del borde baja o
-// sube un planito recto (perpendicular al plano medio del borde) hasta ese plano medio; ahí se cierra
-// con una tapa plana. Esa superficie (falda + tapa) se hace una sola vez y la reciben las dos piezas,
-// una por cada lado, así las tapas son idénticas y encajan. Se comprueba que la superficie no se sale
-// del modelo ni cruza otra parte, que las dos piezas quedan cerradas y que las dos tapas coinciden punto
-// por punto; si algo falla devuelve null y se usa el método siguiente (la cuña).
-function segCruzaTri(P, a, b, t0, t1, t2) {
-  // Möller–Trumbore con el segmento a→b (sin contar los extremos).
-  const e1x = P[t1] - P[t0], e1y = P[t1 + 1] - P[t0 + 1], e1z = P[t1 + 2] - P[t0 + 2], e2x = P[t2] - P[t0], e2y = P[t2 + 1] - P[t0 + 1], e2z = P[t2 + 2] - P[t0 + 2];
-  const dx = P[b] - P[a], dy = P[b + 1] - P[a + 1], dz = P[b + 2] - P[a + 2];
-  const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x, det = e1x * px + e1y * py + e1z * pz;
-  if (Math.abs(det) < 1e-20) return false;
-  const inv = 1 / det, sx = P[a] - P[t0], sy = P[a + 1] - P[t0 + 1], sz = P[a + 2] - P[t0 + 2], u = (sx * px + sy * py + sz * pz) * inv;
-  if (u < 1e-7 || u > 1 - 1e-7) return false;
-  const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x, v = (dx * qx + dy * qy + dz * qz) * inv;
-  if (v < 1e-7 || u + v > 1 - 1e-7) return false;
-  const t = (e2x * qx + e2y * qy + e2z * qz) * inv;
-  return t > 1e-6 && t < 1 - 1e-6;
-}
-function trisCruzan(P, A, B) { // A, B: índices de vértice ×3 (desplazados) de dos triángulos
-  for (let k = 0; k < 3; k++) if (segCruzaTri(P, A[k], A[(k + 1) % 3], B[0], B[1], B[2]) || segCruzaTri(P, B[k], B[(k + 1) % 3], A[0], A[1], A[2])) return true;
-  return false;
-}
-// ¿Está el punto dentro de la malla cerrada? (suma con signo de los cruces de un rayo)
-function dentroDe(P, T, x, y, z, dir) {
-  let n = 0; const [dx, dy, dz] = dir;
-  for (let f = 0; f < T.length; f += 3) {
-    const a = 3 * T[f], b = 3 * T[f + 1], c = 3 * T[f + 2];
-    const e1x = P[b] - P[a], e1y = P[b + 1] - P[a + 1], e1z = P[b + 2] - P[a + 2], e2x = P[c] - P[a], e2y = P[c + 1] - P[a + 1], e2z = P[c + 2] - P[a + 2];
-    const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x, det = e1x * px + e1y * py + e1z * pz;
-    if (Math.abs(det) < 1e-20) continue;
-    const inv = 1 / det, sx = x - P[a], sy = y - P[a + 1], sz = z - P[a + 2], u = (sx * px + sy * py + sz * pz) * inv; if (u < 0 || u > 1) continue;
-    const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x, v = (dx * qx + dy * qy + dz * qz) * inv; if (v < 0 || u + v > 1) continue;
-    if ((e2x * qx + e2y * qy + e2z * qz) * inv > 0) n += det > 0 ? 1 : -1;
-  }
-  return n !== 0; // número de vueltas (sirve también donde hay capas superpuestas)
-}
-export function corteFalda(malla, mask, col, L, { maxOnda = .6, encoger = .9, adentro = .03 } = {}) {
-  const no = k => { globalThis.__falda = k; return null; };
-  const P0 = malla.pos, T = malla.tri, nf = T.length / 3, nV = P0.length / 3;
-  const bucles = bordesZona(malla, mask); if (!bucles || !bucles.length || bucles.length > 12) return no(1);
-  const entrada = analizar(malla);
-  // Vértices nuevos (la falda baja hasta el plano) y triángulos de la superficie de corte S,
-  // orientados como los necesita la pieza de la zona.
-  const extra = [], S = [], dueno = []; let nNuevo = nV;
-  // Normal de cada vértice del borde (para que la falda salga primero hacia dentro, perpendicular a la superficie).
-  const enBorde = new Map(); for (const b of bucles) for (const v of b) enBorde.set(v, [0, 0, 0]);
-  for (let f = 0; f < nf; f++) {
-    const a = T[3 * f], b2 = T[3 * f + 1], c = T[3 * f + 2]; if (!enBorde.has(a) && !enBorde.has(b2) && !enBorde.has(c)) continue;
-    const ux = P0[3 * b2] - P0[3 * a], uy = P0[3 * b2 + 1] - P0[3 * a + 1], uz = P0[3 * b2 + 2] - P0[3 * a + 2], vx = P0[3 * c] - P0[3 * a], vy = P0[3 * c + 1] - P0[3 * a + 1], vz = P0[3 * c + 2] - P0[3 * a + 2];
-    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    for (const v of [a, b2, c]) { const N = enBorde.get(v); if (N) { N[0] += nx; N[1] += ny; N[2] += nz; } }
-  }
-  for (const N of enBorde.values()) { const l = Math.hypot(N[0], N[1], N[2]) || 1; N[0] /= l; N[1] /= l; N[2] /= l; }
-  for (let bi = 0; bi < bucles.length; bi++) {
-    const b = bucles[bi]; if (b.length < 6 || b.length > 6000) return no(2);
-    const pl = planoDePuntos(P0, b), tam = Math.max(pl.tam, 1e-9);
-    if (pl.dev > maxOnda * tam) return no(3); // demasiado ondulado: la falda saldría muy alta
-    // Cada punto del borde se lleva al plano medio y un poco hacia el centro (así la falda queda por dentro
-    // y no rozando la superficie). Los dientes del borde que vuelven hacia atrás alrededor del centro no
-    // ponen punto propio en la tapa: se unen al punto anterior (así la tapa es una curva simple).
-    const n = b.length, uv = new Float64Array(2 * n), ang = new Float64Array(n), R1 = new Int32Array(n), delta = adentro * tam;
-    for (let i = 0; i < n; i++) {
-      const v = b[i], N = enBorde.get(v), x0 = P0[3 * v] - delta * N[0], y0 = P0[3 * v + 1] - delta * N[1], z0 = P0[3 * v + 2] - delta * N[2];
-      if (delta > 0) { R1[i] = nNuevo++; extra.push(x0, y0, z0); } else R1[i] = v;
-      const dx = x0 - pl.c[0], dy = y0 - pl.c[1], dz = z0 - pl.c[2];
-      uv[2 * i] = encoger * (dx * pl.u[0] + dy * pl.u[1] + dz * pl.u[2]); uv[2 * i + 1] = encoger * (dx * pl.w[0] + dy * pl.w[1] + dz * pl.w[2]);
-      ang[i] = Math.atan2(uv[2 * i + 1], uv[2 * i]);
-    }
-    let vuelta = 0; const acum = new Float64Array(n);
-    for (let i = 1; i < n; i++) { let d = ang[i] - ang[i - 1]; if (d > Math.PI) d -= 2 * Math.PI; else if (d < -Math.PI) d += 2 * Math.PI; vuelta += d; acum[i] = vuelta; }
-    { let d = ang[0] - ang[n - 1]; if (d > Math.PI) d -= 2 * Math.PI; else if (d < -Math.PI) d += 2 * Math.PI; vuelta += d; }
-    if (Math.abs(Math.abs(vuelta) - 2 * Math.PI) > .5) return no(4); // el borde no rodea su centro
-    const sg = Math.sign(vuelta), paso = 1e-3, k = new Int32Array(n), guardados = [0]; let ult = 0;
-    for (let i = 1; i < n; i++) { const a = sg * acum[i]; if (a > ult + paso && a < 2 * Math.PI - paso) { guardados.push(i); ult = a; } k[i] = guardados.length - 1; }
-    const m = guardados.length; if (m < 6) return no(5);
-    const Q = new Int32Array(m);
-    for (let t = 0; t < m; t++) {
-      const i = guardados[t], x = uv[2 * i], y = uv[2 * i + 1];
-      Q[t] = nNuevo++;
-      for (let c = 0; c < 3; c++) extra.push(pl.c[c] + x * pl.u[c] + y * pl.w[c]);
-    }
-    // Falda: un planito por cada tramo del borde.
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n, qi = Q[k[i]], qj = Q[k[j]];
-      let vi = b[i], vj = b[j];
-      if (delta > 0) { const ri = R1[i], rj = R1[j]; S.push(vj, vi, ri, vj, ri, rj); dueno.push(bi, bi); vi = ri; vj = rj; } // primer tramo, hacia dentro
-      S.push(vj, vi, qi); dueno.push(bi);
-      if (qj !== qi) { S.push(vj, qi, qj); dueno.push(bi); }
-    }
-    // Tapa plana: los puntos guardados, recorridos al revés.
-    const ring = [], idx = []; for (let t = m - 1; t >= 0; t--) { const i = guardados[t]; ring.push(uv[2 * i], uv[2 * i + 1]); idx.push(Q[t]); }
-    const tr = earcut(ring); if (!tr.length || deviation(ring, null, 2, tr) > 1e-6) return no(6);
-    let A2 = 0; for (let i = 0; i < m; i++) { const j = (i + 1) % m; A2 += ring[2 * i] * ring[2 * j + 1] - ring[2 * j] * ring[2 * i + 1]; }
-    for (let t = 0; t < tr.length; t += 3) {
-      const i = tr[t], j = tr[t + 1], kk = tr[t + 2];
-      const s = (ring[2 * j] - ring[2 * i]) * (ring[2 * kk + 1] - ring[2 * i + 1]) - (ring[2 * j + 1] - ring[2 * i + 1]) * (ring[2 * kk] - ring[2 * i]);
-      if ((s > 0) === (A2 > 0)) S.push(idx[i], idx[j], idx[kk]); else S.push(idx[i], idx[kk], idx[j]);
-      dueno.push(bi);
-    }
-  }
-  const nV2 = nNuevo, P = new Float64Array(nV2 * 3); P.set(P0); P.set(extra, nV * 3);
-  const nS = S.length / 3;
-  // 1) La superficie no puede cruzar la malla ni la falda de otro borde.
-  {
-    let mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
-    for (const v of S) for (let k = 0; k < 3; k++) { const x = P[3 * v + k]; if (x < mn[k]) mn[k] = x; if (x > mx[k]) mx[k] = x; }
-    const R = 32, tam = [0, 1, 2].map(k => Math.max(mx[k] - mn[k], 1e-9) / R), celda = (x, k) => Math.min(R - 1, Math.max(0, Math.floor((x - mn[k]) / tam[k])));
-    const cajas = new Map(); // celda → lista de triángulos (mallas: f; superficie: nf + s)
-    const meterTri = (id, a, b, c) => {
-      const lo = [0, 1, 2].map(k => Math.min(P[3 * a + k], P[3 * b + k], P[3 * c + k])), hi = [0, 1, 2].map(k => Math.max(P[3 * a + k], P[3 * b + k], P[3 * c + k]));
-      for (let k = 0; k < 3; k++) if (hi[k] < mn[k] || lo[k] > mx[k]) return;
-      const i0 = celda(lo[0], 0), i1 = celda(hi[0], 0), j0 = celda(lo[1], 1), j1 = celda(hi[1], 1), k0 = celda(lo[2], 2), k1 = celda(hi[2], 2);
-      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) for (let k = k0; k <= k1; k++) { const c = (i * R + j) * R + k; let l = cajas.get(c); if (!l) cajas.set(c, l = []); l.push(id); }
-    };
-    for (let f = 0; f < nf; f++) meterTri(f, T[3 * f], T[3 * f + 1], T[3 * f + 2]);
-    for (let s = 0; s < nS; s++) meterTri(nf + s, S[3 * s], S[3 * s + 1], S[3 * s + 2]);
-    const visto = new Int32Array(nf + nS).fill(-1), vert = id => id < nf ? [T[3 * id], T[3 * id + 1], T[3 * id + 2]] : [S[3 * (id - nf)], S[3 * (id - nf) + 1], S[3 * (id - nf) + 2]];
-    for (let s = 0; s < nS; s++) {
-      const a = S[3 * s], b = S[3 * s + 1], c = S[3 * s + 2];
-      const lo = [0, 1, 2].map(k => Math.min(P[3 * a + k], P[3 * b + k], P[3 * c + k])), hi = [0, 1, 2].map(k => Math.max(P[3 * a + k], P[3 * b + k], P[3 * c + k]));
-      const A3 = [3 * a, 3 * b, 3 * c];
-      for (let i = celda(lo[0], 0); i <= celda(hi[0], 0); i++) for (let j = celda(lo[1], 1); j <= celda(hi[1], 1); j++) for (let k = celda(lo[2], 2); k <= celda(hi[2], 2); k++) {
-        const l = cajas.get((i * R + j) * R + k); if (!l) continue;
-        for (const id of l) {
-          if (visto[id] === s) continue; visto[id] = s;
-          if (id >= nf && dueno[id - nf] === dueno[s]) continue; // misma falda: no se cruza (borde simple)
-          const V = vert(id); if (V.includes(a) || V.includes(b) || V.includes(c)) continue; // se tocan en el borde
-          if (trisCruzan(P, A3, [3 * V[0], 3 * V[1], 3 * V[2]])) return no(7);
-        }
-      }
-    }
-  }
-  // 2) La tapa debe quedar dentro del modelo (no por fuera).
-  if (entrada.cerrada) {
-    const dirs = [[.5773, .5774, .5775], [-.6, .64, .48], [.36, -.48, .8]];
-    let tapas = 0;
-    for (let s = 0; s < nS && tapas < 3; s += Math.max(1, Math.floor(nS / 7))) {
-      const a = 3 * S[3 * s], b = 3 * S[3 * s + 1], c = 3 * S[3 * s + 2];
-      const x = (P[a] + P[b] + P[c]) / 3, y = (P[a + 1] + P[b + 1] + P[c + 1]) / 3, z = (P[a + 2] + P[b + 2] + P[c + 2]) / 3;
-      let si = 0; for (const d of dirs) if (dentroDe(P0, T, x, y, z, d)) si++;
-      if (si < 2) return no(8);
-      tapas++;
-    }
-  }
-  // 3) Las dos piezas: la zona con S, el resto con S al revés (la misma superficie).
-  const cuenta = [new Map(), new Map()]; for (let f = 0; f < nf; f++) { const m = cuenta[mask[f] ? 0 : 1]; m.set(col[f], (m.get(col[f]) || 0) + 1); }
-  const cP = [...cuenta[0]].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0, cR = [...cuenta[1]].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
-  const triA = [], triB = [], colA = [], colB = [];
-  for (let f = 0; f < nf; f++) { (mask[f] ? triA : triB).push(T[3 * f], T[3 * f + 1], T[3 * f + 2]); (mask[f] ? colA : colB).push(col[f]); }
-  const nA0 = colA.length, nB0 = colB.length;
-  for (let s = 0; s < nS; s++) { triA.push(S[3 * s], S[3 * s + 1], S[3 * s + 2]); colA.push(cP); triB.push(S[3 * s], S[3 * s + 2], S[3 * s + 1]); colB.push(cR); }
-  const compactar = tri => { const mapa = new Int32Array(nV2).fill(-1), lista = []; const t = Uint32Array.from(tri, v => { if (mapa[v] < 0) { mapa[v] = lista.length; lista.push(v); } return mapa[v]; }); const p = new Float32Array(lista.length * 3); lista.forEach((v, i) => { p[3 * i] = P[3 * v]; p[3 * i + 1] = P[3 * v + 1]; p[3 * i + 2] = P[3 * v + 2]; }); return { pos: p, tri: t }; };
-  const mA = compactar(triA), mB = compactar(triB);
-  const anA = analizar(mA), anB = analizar(mB);
-  if (!anA.cerrada) return no(9);
-  if (entrada.cerrada && !anB.cerrada) return no(10);
-  // 4) Comprobación: las tapas de las dos piezas son la misma superficie, punto por punto.
-  const huellas = (m, desdeF, alReves) => {
-    const out = [], Pm = m.pos, Tm = m.tri, r = x => Math.round(x * 1e5);
-    for (let f = desdeF; f < Tm.length / 3; f++) {
-      const t = [Tm[3 * f], Tm[3 * f + 1], Tm[3 * f + 2]]; if (alReves) [t[1], t[2]] = [t[2], t[1]];
-      const p = t.map(v => `${r(Pm[3 * v])},${r(Pm[3 * v + 1])},${r(Pm[3 * v + 2])}`);
-      let k = 0; for (let i = 1; i < 3; i++) if (p[i] < p[k]) k = i; // mismo triángulo aunque empiece por otro vértice
-      out.push(p[k] + '|' + p[(k + 1) % 3] + '|' + p[(k + 2) % 3]);
-    }
-    return out.sort().join(';');
-  };
-  if (huellas(mA, nA0, false) !== huellas(mB, nB0, true)) return no(11);
-  // Cada parte suelta, por separado.
-  const partes = (m, c, lado) => {
-    const comp = componentes(m, topologia(m)); if (comp.n === 1) return [{ lado, malla: m, color: Int16Array.from(c) }];
-    const g = Array.from({ length: comp.n }, () => []); for (let f = 0; f < comp.id.length; f++) g[comp.id[f]].push(f);
-    return g.map(caras => ({ lado, malla: extraer(m.pos, m.tri, caras), color: Int16Array.from(caras, f => c[f]) }));
-  };
-  return { piezas: [...partes(mA, colA, 'seleccion'), ...partes(mB, colB, 'resto')], metodo: 'falda plana', planos: bucles.length };
-}
-
-
-// Llaves para la separación por vóxeles: por cada borde de una pieza pendiente, el plano que más coincide con
-// la pintura (hombro) y, metida «pared» hacia dentro, la forma de la llave que entra en la pieza vecina.
-// Las caras del corte salen planas: el hombro, una pared plana por cada lado del polígono de la llave y el fondo.
-export function llavesPara(malla, grupo, resto, pared) {
-  const P = malla.pos, T = malla.tri, nf = T.length / 3, Gm = topologia(malla).gemela, salida = [];
-  let caras = null;
-  const gs = [...new Set(grupo)].filter(g => g < resto);
-  for (const g of gs) {
-    const mask = Uint8Array.from(grupo, x => x === g ? 1 : 0), bucles = bordesZona(malla, mask); if (!bucles || bucles.length > 12) continue;
-    for (const b of bucles) {
-      if (b.length < 6) continue;
-      // grupo del otro lado del borde
-      const enB = new Set(b), cuenta = new Map(); for (let hh = 0; hh < T.length; hh++) { const f = (hh / 3) | 0, gg = Gm[hh]; if (!mask[f] || gg < 0 || mask[(gg / 3) | 0] || !enB.has(T[hh])) continue; const o2 = grupo[(gg / 3) | 0]; cuenta.set(o2, (cuenta.get(o2) || 0) + 1); }
-      let otro = resto, nmax = -1; for (const [x, y] of cuenta) if (y > nmax) { nmax = y; otro = x; }
-      const pl0 = planoDePuntos(P, b), tam = Math.max(pl0.tam, 1e-9);
-      let pl = pl0; // aunque el borde sea muy ondulado se usa el plano que más coincide con la pintura
-      if (pl0.dev > .05 * tam) {
-        if (!caras) { const c = new Float32Array(nf * 3), a = new Float32Array(nf), ids = new Uint32Array(nf); for (let f = 0; f < nf; f++) { const i = 3 * T[3 * f], j = 3 * T[3 * f + 1], k = 3 * T[3 * f + 2]; for (let q = 0; q < 3; q++) c[3 * f + q] = (P[i + q] + P[j + q] + P[k + q]) / 3; const ux = P[j] - P[i], uy = P[j + 1] - P[i + 1], uz = P[j + 2] - P[i + 2], vx = P[k] - P[i], vy = P[k + 1] - P[i + 1], vz = P[k + 2] - P[i + 2]; a[f] = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2; ids[f] = f; } caras = { c, a, ids }; }
-        pl = mejorPlano(malla, mask, b, pl0, caras);
-      }
-      let { c, u, w, n } = pl;
-      // n hacia la pieza g
-      let lado = 0; for (let f = 0; f < nf; f++) { if (!mask[f]) continue; const a = 3 * T[3 * f]; const dx = P[a] - c[0], dy = P[a + 1] - c[1], dz = P[a + 2] - c[2]; if (dx * dx + dy * dy + dz * dz > 2.25 * tam * tam) continue; lado += Math.sign(dx * n[0] + dy * n[1] + dz * n[2]); }
-      if (lado < 0) { n = n.map(x => -x); [u, w] = [w, u]; }
-      const ext = [], ang = []; let hmax = 0;
-      for (const v of b) { const dx = P[3 * v] - c[0], dy = P[3 * v + 1] - c[1], dz = P[3 * v + 2] - c[2]; const x = dx * u[0] + dy * u[1] + dz * u[2], y = dx * w[0] + dy * w[1] + dz * w[2]; ext.push(x, y); ang.push(Math.atan2(y, x)); hmax = Math.max(hmax, dx * n[0] + dy * n[1] + dz * n[2]); }
-      // Polígono de la llave: los puntos del borde que avanzan alrededor del centro, metidos «pared» hacia dentro y simplificados.
-      let ins = null;
-      { const m = b.length; let vuelta = 0; const acum = [0]; for (let i = 1; i < m; i++) { let d = ang[i] - ang[i - 1]; if (d > Math.PI) d -= 2 * Math.PI; else if (d < -Math.PI) d += 2 * Math.PI; vuelta += d; acum.push(vuelta); }
-        { let d = ang[0] - ang[m - 1]; if (d > Math.PI) d -= 2 * Math.PI; else if (d < -Math.PI) d += 2 * Math.PI; vuelta += d; }
-        if (Math.abs(Math.abs(vuelta) - 2 * Math.PI) < .5) {
-          const sg = Math.sign(vuelta), pts = [[ext[0], ext[1]]]; let ult = 0, ok = true;
-          for (let i = 1; i < m; i++) { const a = sg * acum[i]; if (a > ult + 1e-3 && a < 2 * Math.PI - 1e-3) { pts.push([ext[2 * i], ext[2 * i + 1]]); ult = a; } }
-          const dentro = pts.map(([x, y]) => { const r = Math.hypot(x, y), r2 = r - pared; if (r2 < pared) ok = false; return [x * r2 / (r || 1), y * r2 / (r || 1)]; });
-          if (ok && dentro.length >= 3) {
-            // Douglas-Peucker cerrado
-            const tol = Math.max(pared * .5, tam * .015), keep = new Uint8Array(dentro.length);
-            const dp = (i, j) => { let md = 0, mi = -1; const [ax, ay] = dentro[i], [bx, by] = dentro[j % dentro.length], ex = bx - ax, ey = by - ay, l = Math.hypot(ex, ey) || 1e-30; for (let k = i + 1; k < j; k++) { const [px, py] = dentro[k]; const d = Math.abs((px - ax) * ey - (py - ay) * ex) / l; if (d > md) { md = d; mi = k; } } if (md > tol && mi > 0) { keep[mi] = 1; dp(i, mi); dp(mi, j); } };
-            const mitad = (dentro.length / 2) | 0; keep[0] = 1; keep[mitad] = 1; dp(0, mitad); dp(mitad, dentro.length);
-            const pol = []; dentro.forEach((p, i) => { if (keep[i]) pol.push(p[0], p[1]); });
-            if (pol.length >= 6) ins = pol;
-          }
-        }
-      }
-      // ¿Objeto puesto encima de otra pieza (estetoscopio, diadema, corbata)? Alrededor del borde, la superficie
-      // de la otra pieza sigue de lado, casi paralela al plano del corte. En una unión de tipo anillo (pierna con
-      // cinturón, tobillo con zapato) la otra pieza sigue hacia arriba o abajo, casi perpendicular al plano.
-      let accesorio = false;
-      { const R = Math.max(tam * .5, 1e-9), lejos = new Set(b); let sx = 0, sw = 0;
-        // caras de la otra pieza a menos de R/2 del borde (por vecindad, dos o tres anillos)
-        const vf = new Map(); let frente = [...b];
-        for (let anillo = 0; anillo < 6 && frente.length; anillo++) {
-          const nuevo = [];
-          for (let f = 0; f < nf; f++) { const a = T[3 * f], b2 = T[3 * f + 1], c2 = T[3 * f + 2]; if (!lejos.has(a) && !lejos.has(b2) && !lejos.has(c2)) continue; if (vf.has(f)) continue; vf.set(f, 1);
-            if (grupo[f] === otro) { const ux = P[3 * b2] - P[3 * a], uy = P[3 * b2 + 1] - P[3 * a + 1], uz = P[3 * b2 + 2] - P[3 * a + 2], vx = P[3 * c2] - P[3 * a], vy = P[3 * c2 + 1] - P[3 * a + 1], vz = P[3 * c2 + 2] - P[3 * a + 2]; const nx2 = uy * vz - uz * vy, ny2 = uz * vx - ux * vz, nz2 = ux * vy - uy * vx, ar = Math.hypot(nx2, ny2, nz2); if (ar > 0) { sx += Math.abs(nx2 * n[0] + ny2 * n[1] + nz2 * n[2]); sw += ar; } }
-            for (const v of [a, b2, c2]) if (!lejos.has(v)) nuevo.push(v); }
-          for (const v of nuevo) lejos.add(v); frente = nuevo;
-        }
-        // y además el objeto es delgado: sobresale poco del plano comparado con su tamaño
-        let alto = 0; for (let f = 0; f < nf; f++) { if (!mask[f]) continue; const v = 3 * T[3 * f], dx = P[v] - c[0], dy = P[v + 1] - c[1], dz = P[v + 2] - c[2]; const hh = dx * n[0] + dy * n[1] + dz * n[2]; if (hh > alto && dx * dx + dy * dy + dz * dz - hh * hh < tam * tam) alto = hh; }
-        accesorio = sw > 0 && sx / sw > .6 && alto < .25 * tam; }
-      salida.push({ g, otro, c, u, w, n, ext, ins, pared, hmax, tam, accesorio });
-    }
-  }
-  // Un mismo borde aparece desde las dos piezas: se deja una sola llave (la de la pieza más pequeña, que entra en la más grande).
-  const caras2 = new Map(); for (const g of grupo) caras2.set(g, (caras2.get(g) || 0) + 1);
-  return salida.filter(k => !salida.some(o => o !== k && o.g === k.otro && o.otro === k.g && Math.hypot(o.c[0] - k.c[0], o.c[1] - k.c[1], o.c[2] - k.c[2]) < .5 * Math.max(o.tam, k.tam) && (caras2.get(o.g) < caras2.get(k.g) || (caras2.get(o.g) === caras2.get(k.g) && o.g < k.g))));
-}
-
-// ===================== Borde suave (MeshLib) =====================
-// El borde pintado va por las aristas de los triángulos (en escalones). Para las zonas que se ven desde un
-// lado (un parche: botón, ojo, corbata, el estetoscopio sobre el pecho), el borde se convierte en una curva
-// suave y MeshLib corta la superficie exactamente por ella (partiendo los triángulos que haga falta). La
-// zona pasa a ser lo que queda dentro de esa curva; después se corta con los métodos de siempre. Los bordes
-// que dan la vuelta (cuello, puños) no se pueden proyectar desde un lado: esos se quedan como estaban.
-export async function suavizarBorde(malla, mask, col, L, { pasadas = 3, ventana = 4 } = {}) {
-  const no = k => { globalThis.__suave = k; return null; };
-  const P0 = malla.pos, T0 = malla.tri, nf0 = T0.length / 3;
-  const bucles = bordesZona(malla, mask); if (!bucles || !bucles.length || bucles.length > 8) return no(1);
-  // grupo del otro lado del borde (para las caras que dejan la zona)
-  const Gm = topologia(malla).gemela, cuentaO = new Map();
-  for (let hh = 0; hh < T0.length; hh++) { const f = (hh / 3) | 0, g = Gm[hh]; if (!mask[f] || g < 0 || mask[(g / 3) | 0]) continue; const c = col[(g / 3) | 0]; cuentaO.set(c, (cuentaO.get(c) || 0) + 1); }
-  let colOtro = 0, nmax = -1; for (const [c, k] of cuentaO) if (k > nmax) { nmax = k; colOtro = c; }
-  const planes = [];
-  for (const b of bucles) {
-    if (b.length < 8 || b.length > 20000) return no(2);
-    const pl = planoDePuntos(P0, b), tam = Math.max(pl.tam, 1e-9), enB = new Set(b);
-    // ¿se ve desde un lado? las caras junto al borde miran casi todas hacia el mismo lado del plano
-    let sN = 0, sA = 0;
-    for (let f = 0; f < nf0; f++) { const a = T0[3 * f], b2 = T0[3 * f + 1], c = T0[3 * f + 2]; if (!enB.has(a) && !enB.has(b2) && !enB.has(c)) continue;
-      const ux = P0[3 * b2] - P0[3 * a], uy = P0[3 * b2 + 1] - P0[3 * a + 1], uz = P0[3 * b2 + 2] - P0[3 * a + 2], vx = P0[3 * c] - P0[3 * a], vy = P0[3 * c + 1] - P0[3 * a + 1], vz = P0[3 * c + 2] - P0[3 * a + 2];
-      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; sN += nx * pl.n[0] + ny * pl.n[1] + nz * pl.n[2]; sA += Math.hypot(nx, ny, nz); }
-    const mira = sA > 0 ? sN / sA : 0; if (Math.abs(mira) < .6) return no(3);
-    const sg = Math.sign(mira), n = pl.n.map(x => x * sg), u = sg > 0 ? pl.u : pl.w, w = sg > 0 ? pl.w : pl.u; // (n = u × w)
-    // curva suave en el plano: promedio móvil del borde, varias pasadas
-    const m = b.length; let X = new Float64Array(m), Y = new Float64Array(m); let hmax = -Infinity;
-    b.forEach((v, i) => { const dx = P0[3 * v] - pl.c[0], dy = P0[3 * v + 1] - pl.c[1], dz = P0[3 * v + 2] - pl.c[2]; X[i] = dx * u[0] + dy * u[1] + dz * u[2]; Y[i] = dx * w[0] + dy * w[1] + dz * w[2]; hmax = Math.max(hmax, dx * n[0] + dy * n[1] + dz * n[2]); });
-    for (let it = 0; it < pasadas; it++) { const X2 = new Float64Array(m), Y2 = new Float64Array(m); for (let i = 0; i < m; i++) { let sx = 0, sy = 0; for (let k = -ventana; k <= ventana; k++) { const j = (i + k + m) % m; sx += X[j]; sy += Y[j]; } X2[i] = sx / (2 * ventana + 1); Y2[i] = sy / (2 * ventana + 1); } X = X2; Y = Y2; }
-    // la curva no se puede cruzar a sí misma
-    for (let i = 0; i < m; i++) for (let j = i + 2; j < m; j++) { if (i === 0 && j === m - 1) continue;
-      const ax = X[i], ay = Y[i], bx = X[(i + 1) % m], by = Y[(i + 1) % m], cx = X[j], cy = Y[j], dx = X[(j + 1) % m], dy = Y[(j + 1) % m];
-      if (Math.max(ax, bx) < Math.min(cx, dx) || Math.max(cx, dx) < Math.min(ax, bx) || Math.max(ay, by) < Math.min(cy, dy) || Math.max(cy, dy) < Math.min(ay, by)) continue;
-      const o = (px, py, qx, qy, rx, ry) => (qx - px) * (ry - py) - (qy - py) * (rx - px);
-      if ((o(cx, cy, dx, dy, ax, ay) > 0) !== (o(cx, cy, dx, dy, bx, by) > 0) && (o(ax, ay, bx, by, cx, cy) > 0) !== (o(ax, ay, bx, by, dx, dy) > 0)) return no(4); }
-    const cierra = globalThis.__cierra ?? 1, alto = hmax + .2 * tam, cont = new Float32Array(3 * (m + cierra));
-    for (let i = 0; i < m + cierra; i++) { const k = i % m; for (let q = 0; q < 3; q++) cont[3 * i + q] = pl.c[q] + X[k] * u[q] + Y[k] * w[q] + alto * n[q]; }
-    planes.push({ c: pl.c, u, w, n, X, Y, tam, cont });
-  }
-  // cortes (uno por borde, cada uno desde su lado)
-  const { cortarPorProyeccion } = await import('./nucleo-meshlib.js?v=20261208a');
-  let pos = P0, tri = Int32Array.from(T0), padre = Int32Array.from({ length: nf0 }, (_, i) => i);
-  const curva = new Int32Array(0); let curvaDe = []; // vértice → número de borde (los nuevos)
-  for (let bi = 0; bi < planes.length; bi++) {
-    const pl = planes[bi], vivas = []; for (let f = 0; f < tri.length / 3; f++) if (tri[3 * f] >= 0) vivas.push(tri[3 * f], tri[3 * f + 1], tri[3 * f + 2]);
-    // (MeshLib recibe solo las caras vivas; se guarda qué cara es cada una)
-    const idx = []; for (let f = 0; f < tri.length / 3; f++) if (tri[3 * f] >= 0) idx.push(f);
-    const r = await cortarPorProyeccion(pos, vivas, [pl.cont], pl.n.map(x => -x));
-    const nfV = r.nfViejos, nvV = r.nvViejos, T = r.tri, Pn = r.pos, nfN = T.length / 3;
-    // padre de cada cara: las que siguen igual, el suyo; las nuevas, el de la cara partida que las contiene
-    const padre2 = new Int32Array(nfN).fill(-1), borradas = [];
-    for (let f = 0; f < nfV; f++) { if (T[3 * f] >= 0) padre2[f] = padre[idx[f]]; else borradas.push(f); }
-    if (nfN > nfV) {
-      const vivasF = vivas; // triángulos de antes, por número de cara viva
-      const cent = f => { const a = 3 * T[3 * f], b2 = 3 * T[3 * f + 1], c = 3 * T[3 * f + 2]; return [(Pn[a] + Pn[b2] + Pn[c]) / 3, (Pn[a + 1] + Pn[b2 + 1] + Pn[c + 1]) / 3, (Pn[a + 2] + Pn[b2 + 2] + Pn[c + 2]) / 3]; };
-      const dentroTri = (f, p) => { const a = 3 * vivasF[3 * f], b2 = 3 * vivasF[3 * f + 1], c = 3 * vivasF[3 * f + 2];
-        const e1 = [Pn[b2] - Pn[a], Pn[b2 + 1] - Pn[a + 1], Pn[b2 + 2] - Pn[a + 2]], e2 = [Pn[c] - Pn[a], Pn[c + 1] - Pn[a + 1], Pn[c + 2] - Pn[a + 2]], q = [p[0] - Pn[a], p[1] - Pn[a + 1], p[2] - Pn[a + 2]];
-        const d00 = e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2], d01 = e1[0] * e2[0] + e1[1] * e2[1] + e1[2] * e2[2], d11 = e2[0] * e2[0] + e2[1] * e2[1] + e2[2] * e2[2], d20 = q[0] * e1[0] + q[1] * e1[1] + q[2] * e1[2], d21 = q[0] * e2[0] + q[1] * e2[1] + q[2] * e2[2], den = d00 * d11 - d01 * d01 || 1e-30;
-        const v = (d11 * d20 - d01 * d21) / den, ww = (d00 * d21 - d01 * d20) / den, nn = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]], ln = Math.hypot(...nn) || 1e-30, dist = Math.abs(q[0] * nn[0] + q[1] * nn[1] + q[2] * nn[2]) / ln;
-        return v >= -1e-4 && ww >= -1e-4 && v + ww <= 1 + 1e-4 ? dist : Infinity; };
-      for (let f = nfV; f < nfN; f++) { const p = cent(f); let mejor = Infinity, pf = -1; for (const d of borradas) { const e = dentroTri(d, p); if (e < mejor) { mejor = e; pf = d; } } padre2[f] = pf >= 0 ? padre[idx[pf]] : -1; }
-    }
-    if (padre2.some((x, f) => x < 0 && T[3 * f] >= 0)) return no(5);
-    for (let v = nvV; v < Pn.length / 3; v++) curvaDe[v] = bi;
-    // la curva también puede pasar justo por un vértice de antes: los vecinos de la curva que caen sobre ella
-    { const dist2D = v => { const x0 = Pn[3 * v] - pl.c[0], y0 = Pn[3 * v + 1] - pl.c[1], z0 = Pn[3 * v + 2] - pl.c[2], x = x0 * pl.u[0] + y0 * pl.u[1] + z0 * pl.u[2], y = x0 * pl.w[0] + y0 * pl.w[1] + z0 * pl.w[2], m = pl.X.length; let d = Infinity;
-        for (let i = 0; i < m; i++) { const j = (i + 1) % m, ex = pl.X[j] - pl.X[i], ey = pl.Y[j] - pl.Y[i], l2 = ex * ex + ey * ey || 1e-30, t = Math.max(0, Math.min(1, ((x - pl.X[i]) * ex + (y - pl.Y[i]) * ey) / l2)); d = Math.min(d, Math.hypot(x - pl.X[i] - t * ex, y - pl.Y[i] - t * ey)); } return d; };
-      for (let vuelta = 0; vuelta < 20; vuelta++) {
-        const cand = new Set(); for (let f = 0; f < T.length / 3; f++) { if (T[3 * f] < 0) continue; const vs = [T[3 * f], T[3 * f + 1], T[3 * f + 2]]; if (vs.some(v => curvaDe[v] === bi)) for (const v of vs) if (curvaDe[v] === undefined) cand.add(v); }
-        let mas = 0; for (const v of cand) if (dist2D(v) < 2e-3 * pl.tam) { curvaDe[v] = bi; mas++; }
-        if (!mas) break; } }
-    pos = Pn; tri = T; padre = padre2;
-  }
-  // caras vivas y su vecindad
-  const nf = tri.length / 3, viva = f => tri[3 * f] >= 0;
-  const esCurva = v => curvaDe[v] !== undefined;
-  // Triángulos muy finos junto a la curva (un vértice de antes casi encima de ella): ese vértice se junta con
-  // el punto de la curva más cercano, si ningún triángulo de alrededor se da la vuelta. Así la tapa no falla.
-  {
-    let suma = 0, cu = 0; for (let f = 0; f < nf; f += Math.max(1, Math.floor(nf / 4000))) if (viva(f)) { const a = tri[3 * f], b = tri[3 * f + 1]; suma += Math.hypot(pos[3 * a] - pos[3 * b], pos[3 * a + 1] - pos[3 * b + 1], pos[3 * a + 2] - pos[3 * b + 2]); cu++; }
-    const lim = .35 * suma / Math.max(cu, 1), caras = new Map();
-    for (let f = 0; f < nf; f++) if (viva(f)) for (let k = 0; k < 3; k++) { const v = tri[3 * f + k]; let l = caras.get(v); if (!l) caras.set(v, l = []); l.push(f); }
-    const d3 = (a, b) => Math.hypot(pos[3 * a] - pos[3 * b], pos[3 * a + 1] - pos[3 * b + 1], pos[3 * a + 2] - pos[3 * b + 2]);
-    const nrm = (a, b, c, P = pos) => { const ux = P[3 * b] - P[3 * a], uy = P[3 * b + 1] - P[3 * a + 1], uz = P[3 * b + 2] - P[3 * a + 2], vx = P[3 * c] - P[3 * a], vy = P[3 * c + 1] - P[3 * a + 1], vz = P[3 * c + 2] - P[3 * a + 2]; return [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]; };
-    for (const [v, fs] of caras) {
-      if (esCurva(v)) continue;
-      let mejor = -1, md = lim; for (const f of fs) for (let k = 0; k < 3; k++) { const c = tri[3 * f + k]; if (c !== v && esCurva(c)) { const d = d3(v, c); if (d < md) { md = d; mejor = c; } } }
-      if (mejor < 0) continue;
-      // ¿se da la vuelta algún triángulo si v pasa a ser «mejor»?
-      let ok = true;
-      for (const f of fs) { if (!viva(f)) continue; const t = [tri[3 * f], tri[3 * f + 1], tri[3 * f + 2]]; if (t.includes(mejor)) continue; const t2 = t.map(x => x === v ? mejor : x), n0 = nrm(...t), n1 = nrm(...t2); if (n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2] <= 0) { ok = false; break; } }
-      if (!ok) continue;
-      for (const f of fs) { if (!viva(f)) continue; for (let k = 0; k < 3; k++) if (tri[3 * f + k] === v) tri[3 * f + k] = mejor; const t = [tri[3 * f], tri[3 * f + 1], tri[3 * f + 2]]; if (t[0] === t[1] || t[1] === t[2] || t[0] === t[2]) tri[3 * f] = tri[3 * f + 1] = tri[3 * f + 2] = -1; else { let l = caras.get(mejor); l.push(f); } }
-    }
-    const lmed = suma / Math.max(cu, 1);
-    const juntar = (quita, queda) => { for (const f of caras.get(quita) || []) { if (!viva(f)) continue; for (let k = 0; k < 3; k++) if (tri[3 * f + k] === quita) tri[3 * f + k] = queda; const t = [tri[3 * f], tri[3 * f + 1], tri[3 * f + 2]]; if (t[0] === t[1] || t[1] === t[2] || t[0] === t[2]) tri[3 * f] = tri[3 * f + 1] = tri[3 * f + 2] = -1; else caras.get(queda).push(f); } caras.set(quita, []); };
-    // Puntos de la curva demasiado juntos (más que media arista): se juntan; así los tramos del borde
-    // tienen un largo parecido a las aristas del modelo (la tapa usa ese largo para meterse hacia dentro).
-    for (let vuelta = 0; vuelta < 4; vuelta++) {
-      let hechos = 0;
-      for (let f = 0; f < nf; f++) { if (!viva(f)) continue; for (let k = 0; k < 3; k++) { const a = tri[3 * f + k], b = tri[3 * f + (k + 1) % 3]; if (!viva(f)) break; if (esCurva(a) && esCurva(b) && curvaDe[a] === curvaDe[b] && d3(a, b) < .5 * lmed) {
-        // (solo si ningún triángulo de alrededor se da la vuelta)
-        let ok = true; for (const g of caras.get(b) || []) { if (!viva(g)) continue; const t = [tri[3 * g], tri[3 * g + 1], tri[3 * g + 2]]; if (t.includes(a)) continue; const t2 = t.map(x => x === b ? a : x), n0 = nrm(...t), n1 = nrm(...t2); if (n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2] <= 0) { ok = false; break; } }
-        if (ok) { juntar(b, a); hechos++; } } } }
-      if (!hechos) break;
-    }
-    for (let vuelta = 0; vuelta < 5; vuelta++) {
-      let hechos = 0;
-      for (let f = 0; f < nf; f++) {
-        if (!viva(f)) continue; const t = [tri[3 * f], tri[3 * f + 1], tri[3 * f + 2]], n = nrm(...t), A = Math.hypot(...n) / 2;
-        if (A > 1e-4 * lmed * lmed) continue;
-        let k = 0, dmin = Infinity; for (let q = 0; q < 3; q++) { const d = d3(t[q], t[(q + 1) % 3]); if (d < dmin) { dmin = d; k = q; } }
-        const a = t[k], b = t[(k + 1) % 3];
-        if (esCurva(a) && !esCurva(b)) juntar(b, a); else if (esCurva(b) && !esCurva(a)) juntar(a, b); else juntar(b, a);
-        hechos++;
-      }
-      if (!hechos) break;
-    }
-  }
-  const barrera = (a, b) => { if (!esCurva(a) || !esCurva(b) || curvaDe[a] !== curvaDe[b]) return false;
-    // el tramo debe ir por la curva (no una cuerda entre dos puntos de la curva)
-    const pl = planes[curvaDe[a]], mx = (pos[3 * a] + pos[3 * b]) / 2 - pl.c[0], my = (pos[3 * a + 1] + pos[3 * b + 1]) / 2 - pl.c[1], mz = (pos[3 * a + 2] + pos[3 * b + 2]) / 2 - pl.c[2];
-    const x = mx * pl.u[0] + my * pl.u[1] + mz * pl.u[2], y = mx * pl.w[0] + my * pl.w[1] + mz * pl.w[2], m = pl.X.length; let d = Infinity;
-    for (let i = 0; i < m; i++) { const j = (i + 1) % m, ex = pl.X[j] - pl.X[i], ey = pl.Y[j] - pl.Y[i], l2 = ex * ex + ey * ey || 1e-30, t = Math.max(0, Math.min(1, ((x - pl.X[i]) * ex + (y - pl.Y[i]) * ey) / l2)); d = Math.min(d, Math.hypot(x - pl.X[i] - t * ex, y - pl.Y[i] - t * ey)); }
-    return d < 2e-2 * pl.tam; };
-  const arista = new Map(), clave = (a, b) => a < b ? a * 4294967296 + b : b * 4294967296 + a;
-  for (let f = 0; f < nf; f++) if (viva(f)) for (let k = 0; k < 3; k++) { const key = clave(tri[3 * f + k], tri[3 * f + (k + 1) % 3]); let l = arista.get(key); if (!l) arista.set(key, l = []); l.push(f); }
-  // semillas: caras de la zona que no se tocaron y no estaban junto al borde
-  const enBorde = new Set(); for (const b of bucles) for (const v of b) enBorde.add(v);
-  const nueva = new Uint8Array(nf), pila = [];
-  for (let f = 0; f < Math.min(nf, nf0); f++) if (viva(f) && padre[f] === f && mask[f] && ![0, 1, 2].some(k => enBorde.has(tri[3 * f + k]))) { nueva[f] = 1; pila.push(f); }
-  if (!pila.length) return no(6);
-  while (pila.length) { const f = pila.pop(); for (let k = 0; k < 3; k++) { const a = tri[3 * f + k], b = tri[3 * f + (k + 1) % 3]; if (barrera(a, b)) continue; for (const g of arista.get(clave(a, b)) || []) if (!nueva[g]) { nueva[g] = 1; pila.push(g); } } }
-  // comprobaciones: la zona nueva se parece a la de antes y su borde va todo por la curva
-  let aV = 0, aN = 0; for (let f = 0; f < nf0; f++) if (mask[f]) aV++; for (let f = 0; f < nf; f++) if (nueva[f]) aN++;
-  for (const [key, l] of arista) if (l.length === 2 && nueva[l[0]] !== nueva[l[1]]) { const a = Math.floor(key / 4294967296), b = key % 4294967296; if (!barrera(a, b)) return no(7); }
-  // (se compara por número de caras originales que cubre)
-  const cubre = new Set(); for (let f = 0; f < nf; f++) if (nueva[f]) cubre.add(padre[f]);
-  if (globalThis.__dbgV) { let nb = 0; for (const [key] of arista) { const a = Math.floor(key / 4294967296), b = key % 4294967296; if (barrera(a, b)) nb++; } console.log('suave: zona antes', aV, 'cubre', cubre.size, 'caras nuevas', aN, 'vértices curva', curvaDe.filter(x => x !== undefined).length, 'aristas barrera', nb, 'semillas'); }
-  if (globalThis.__dbgV) { const grado = new Map(); for (const [key] of arista) { const a = Math.floor(key / 4294967296), b = key % 4294967296; if (barrera(a, b)) { grado.set(a, (grado.get(a) || 0) + 1); grado.set(b, (grado.get(b) || 0) + 1); } }
-    const raros = []; curvaDe.forEach((x, v) => { if (x !== undefined && grado.get(v) !== 2) raros.push([v, grado.get(v) || 0]); }); console.log('vértices de la curva con grado ≠ 2:', JSON.stringify(raros.slice(0, 10)));
-    for (const [v] of raros.slice(0, 4)) { const vec = []; for (const [key] of arista) { const a = Math.floor(key / 4294967296), b = key % 4294967296; if (a === v || b === v) { const o = a === v ? b : a; vec.push([o, curvaDe[o] !== undefined ? 'C' : '-', +Math.hypot(pos[3 * o] - pos[3 * v], pos[3 * o + 1] - pos[3 * v + 1], pos[3 * o + 2] - pos[3 * v + 2]).toExponential(2)]); } } console.log(v, JSON.stringify(vec)); } }
-  if (cubre.size < .7 * aV || cubre.size > 1.3 * aV + 50) return no(8);
-  // malla compacta, colores y zona nueva
-  const mapa = new Int32Array(pos.length / 3).fill(-1), lista = [], triN = [], colN = [], maskN = [];
-  for (let f = 0; f < nf; f++) { if (!viva(f)) continue; for (let k = 0; k < 3; k++) { const v = tri[3 * f + k]; if (mapa[v] < 0) { mapa[v] = lista.length; lista.push(v); } triN.push(mapa[v]); }
-    let c = col[padre[f]]; const enZ = nueva[f]; if (enZ && ((c / 64) | 0) !== L) c = L * 64 + (c & 63); else if (!enZ && ((c / 64) | 0) === L) c = colOtro; colN.push(c); maskN.push(enZ); }
-  const posN = new Float32Array(lista.length * 3); lista.forEach((v, i) => { posN[3 * i] = pos[3 * v]; posN[3 * i + 1] = pos[3 * v + 1]; posN[3 * i + 2] = pos[3 * v + 2]; });
-  const res = { pos: posN, tri: Uint32Array.from(triN) };
-  if (!analizar(res).cerrada) return no(9);
-  return { malla: res, col: Int16Array.from(colN), mask: Uint8Array.from(maskN), bordes: planes.length };
-}
-
-// Límites según el equipo: en tablets y móviles la memoria es mucho menor y el navegador cierra la página
-// si se pasa. iOS no informa la memoria, así que se supone poca.
-export function limitesEquipo() {
-  const nav = typeof navigator !== 'undefined' ? navigator : null;
-  if (!nav) return { tipo: 'pc', maxCeldas: 16e6, maxTri: Infinity, suaves: true };
-  const ios = /iPhone|iPad|iPod/.test(nav.userAgent || '') || (/Macintosh/.test(nav.userAgent || '') && nav.maxTouchPoints > 1);
-  const iphone = /iPhone|iPod/.test(nav.userAgent || ''), mem = Number(nav.deviceMemory) || 0;
-  if (iphone || (mem && mem <= 2)) return { tipo: 'movil', maxCeldas: 3e6, maxTri: 75e4, suaves: false };
-  if (ios || (mem && mem <= 4)) return { tipo: 'tablet', maxCeldas: 6e6, maxTri: 15e5, suaves: true };
-  return { tipo: 'pc', maxCeldas: 16e6, maxTri: Infinity, suaves: true };
-}
-export async function separar(m, etiquetas, mat, { progreso = () => {}, profundidades = null, comprobar = null, cuna = null, pared = 1.2, holgura = .3, suaves = true, limpiar = true, limites = null } = {}) {
-  const lim = limites || limitesEquipo();
-  if (!lim.suaves) suaves = false;
-  // Modelo muy grande para este equipo: se usan los métodos más ligeros (sin bordes suaves).
-  if (m.tri.length / 3 > lim.maxTri) { suaves = false; progreso('Modelo grande para este equipo: se usan los cortes más ligeros…'); }
+export async function separar(m, etiquetas, mat, { progreso = () => {}, profundidades = null, comprobar = null, cuna = null } = {}) {
   const nf = m.tri.length / 3, col = new Int16Array(nf);
   for (let f = 0; f < nf; f++) col[f] = etiquetas[f] * 64 + (mat[f] & 63);
   const usadas = [...new Set(etiquetas)];
@@ -799,6 +530,21 @@ export async function separar(m, etiquetas, mat, { progreso = () => {}, profundi
   for (let f = 0; f < nf; f++) grupos[comp.id[f]].push(f);
   let cola = grupos.map(caras => ({ malla: extraer(m.pos, m.tri, caras), col: Int16Array.from(caras, f => col[f]) }));
   const salida = new Map(); const meter = (e, x) => { let l = salida.get(e); if (!l) salida.set(e, l = []); l.push(x); };
+  // Islas (ojos, botones…): antes que nada, sobre el modelo aún intacto (Manifold necesita una malla
+  // cerrada), cada zona rodeada por otra sale como un botón con cuenco. Las que no encajan siguen como siempre.
+  for (const L of [...usadas, ultima]) {
+    if (profundidades?.get(L) > 0) continue;
+    for (let i = 0; i < cola.length; i++) {
+      const p = cola[i], mask = Uint8Array.from(p.col, c => ((c / 64) | 0) === L ? 1 : 0), n = mask.reduce((a, x) => a + x, 0);
+      if (!n || n === mask.length || n > 0.25 * mask.length) continue;
+      progreso('Buscando ojos, botones y otras islas…'); await new Promise(r => setTimeout(r, 0));
+      let r = null; try { r = await corteIsla(p.malla, mask, p.col, L); } catch (e) { r = null; }
+      if (!r) continue;
+      for (const q of r.piezas) if (q.lado === 'seleccion') meter(L, { malla: q.malla, col: q.color }); else cola[i] = { malla: q.malla, col: q.color };
+    }
+  }
+  // Una etiqueta que ya salió entera como isla no se vuelve a cortar.
+  for (let k = usadas.length - 1; k >= 0; k--) { const L = usadas[k]; if (salida.has(L) && !cola.some(p => p.col.some(c => ((c / 64) | 0) === L))) usadas.splice(k, 1); }
   // La pieza que queda como resto se lleva el cuerpo interior que hay debajo de las piezas que salen como
   // cáscara (la ropa). Para que ese interior no se pegue a la pieza más grande (en una figura, la cabeza con
   // el pelo), esa pieza se saca primero con un corte limpio sobre el modelo entero, y el resto (con el
@@ -819,13 +565,31 @@ export async function separar(m, etiquetas, mat, { progreso = () => {}, profundi
       cola = sig; ultima = usadas.pop();
     } catch (err) { /* la tapa no fue segura: se sigue como antes (la más grande queda como resto) */ }
   }
-  let paso = 0;
-  // Dos vueltas: primero los cortes limpios (tapa normal o corte plano local), que dejan el resto cerrado;
-  // las piezas que no se pudieron así se sacan al final con la cuña (que deja el resto con defectos y,
-  // si fuera antes, impediría los cortes limpios de las demás).
-  const pendientes = [];
+  // Bordes casi planos: antes que la tapa y la cuña, mientras las piezas siguen cerradas (el corte con plano
+  // lo necesita). Borde recto y tapa plana, buena para encajes; si no encaja, como siempre.
   for (const L of usadas) {
-    paso++; const sig = []; let falta = false;
+    if (profundidades?.get(L) > 0) continue;
+    for (let i = 0; i < cola.length; i++) {
+      const p = cola[i], mask = Uint8Array.from(p.col, c => ((c / 64) | 0) === L ? 1 : 0); let n = 0; for (const x of mask) n += x;
+      if (!n || n === mask.length) continue;
+      progreso('Buscando bordes rectos…'); await new Promise(r => setTimeout(r, 0));
+      let r = null; try { r = cortePlanoLocal(p.malla, mask, p.col, L, { tol: .08, maxAjeno: .1 }); } catch (e) { r = null; }
+      if (globalThis.__dbgV) console.log('diag corte', L, 'plano previo', r ? 'sí' : 'no');
+      if (!r) continue;
+      const restos = [];
+      for (const q of r.piezas) if (q.lado === 'seleccion') meter(L, { malla: q.malla, col: q.color }); else restos.push({ malla: q.malla, col: q.color });
+      // Lo pintado que quedó en el resto (los dientes de la pintura) pasa al color de al lado.
+      for (const q of restos) {
+        const G = topologiaBase(q.malla).gemela, C = q.col; let quedan = true;
+        for (let it = 0; it < 200 && quedan; it++) { quedan = false;
+          for (let f = 0; f < C.length; f++) { if (((C[f] / 64) | 0) !== L) continue; let c = null; for (let k = 0; k < 3; k++) { const g = G[3 * f + k]; if (g >= 0) { const h = (g / 3) | 0; if (((C[h] / 64) | 0) !== L) { c = C[h]; break; } } } if (c !== null) C[f] = c; else quedan = true; } }
+      }
+      cola.splice(i, 1, ...restos); i += restos.length - 1;
+    }
+  }
+  let paso = 0;
+  for (const L of usadas) {
+    paso++; const sig = [];
     for (const p of cola) {
       const mask = Uint8Array.from(p.col, c => ((c / 64) | 0) === L ? 1 : 0), n = mask.reduce((s, x) => s + x, 0);
       if (!n) { sig.push(p); continue; }
@@ -833,184 +597,32 @@ export async function separar(m, etiquetas, mat, { progreso = () => {}, profundi
       progreso(`Separando la pieza ${paso} de ${usadas.length}…`);
       await new Promise(r => setTimeout(r, 0));
       const D = profundidades?.get(L);
-      // Borde suave: si la zona es un parche que se ve desde un lado, su borde pasa a ser una curva suave.
-      // Primero se prueba la tapa con el borde suave; si no sale, todo sigue con el borde de siempre.
       let r = null;
-      if (!(D > 0) && suaves) { try { const sv = await suavizarBorde(p.malla, mask, p.col, L); if (sv) { r = cortarPorSeleccion(sv.malla, sv.mask, { color: sv.col }); r.suave = true; } } catch (e) { r = null; if (globalThis.__dbgV) console.log('borde suave no sirvió', e.message?.slice(0, 80)); } }
+      // Borde casi plano: primero un corte recto con plano (como el bisturí plano: borde limpio y tapa plana,
+      // buena para encajes). Solo si el plano no se lleva casi nada de otro color; si no, la tapa de siempre.
       if (!r) try { r = D > 0 ? cortarConProfundidad(p.malla, mask, D, p.col, { comprobar, nombre: `«Objeto ${L + 1}»` }) : cortarPorSeleccion(p.malla, mask, { color: p.col }); }
       catch (err) {
-        // La tapa cosida no es segura: se prueba el corte plano local (bordes casi planos).
-        if (!(D > 0)) { try { r = cortePlanoLocal(p.malla, mask, p.col, L); } catch (e) { r = null; } }
-        // Borde ondulado: falda con fondo plano (misma tapa para las dos piezas).
-        if (!r && !(D > 0)) { try { r = corteFalda(p.malla, mask, p.col, L); } catch (e) { r = null; } }
-        // Borde ondulado: plano optimizado (el corte sigue el plano que más coincide con la pintura).
-        if (!r && !(D > 0)) { try { r = cortePlanoLocal(p.malla, mask, p.col, L, { flexible: true }); } catch (e) { r = null; } }
-        if (!r && !cuna) throw err;
-      }
-      if (!r) { sig.push(p); falta = true; continue; } // queda para la cuña, al final
-      for (const q of r.piezas) (q.lado === 'seleccion' ? meter(L, { malla: q.malla, col: q.color }) : sig.push({ malla: q.malla, col: q.color }));
-    }
-    cola = sig; if (falta) pendientes.push(L);
-  }
-  // Las que quedan: todas a la vez con vóxeles (sólido de verdad, tapas compartidas, piezas cerradas).
-  // Si no sale bien, se usa la cuña como antes.
-  const conVox = pendientes.filter(L => !(profundidades?.get(L) > 0));
-  if (conVox.length) {
-    const num = new Map(conVox.map((L, i) => [L, i])), resto = conVox.length, sig = [];
-    if (globalThis.__dbgV) console.log('conVox (Objeto n-1)', conVox, 'resto', resto, 'ultima', ultima);
-    try {
-      const salen = [];
-      for (const p of cola) {
-        const grupo = Int32Array.from(p.col, c => num.get((c / 64) | 0) ?? resto);
-        if (!grupo.some(g => g < resto)) { sig.push(p); continue; }
-        if (grupo.every(g => g === grupo[0])) { if (grupo[0] < resto) salen.push([conVox[grupo[0]], p]); else sig.push(p); continue; }
-        let llaves = []; try { llaves = llavesPara(p.malla, grupo, resto, pared); } catch (e) { llaves = []; }
-        const r = await separarVoxeles(p.malla, grupo, p.col, { progreso, llaves, holgura, maxCeldas: lim.maxCeldas });
-        for (const q of r.piezas) {
-          { const a = analizar(q.malla); if (!a.cerrada) throw new Error(`pieza abierta g${q.grupo} t${a.triangulos} ab${a.abiertas} nv${a.noVariedad} inv${a.invertidas} vol${a.volumen}`); }
-          if (q.grupo < resto) salen.push([conVox[q.grupo], { malla: q.malla, col: q.color }]); else sig.push({ malla: q.malla, col: q.color });
+        // La tapa cosida no es segura: se corta con la estrategia del Bisturí cuña (sólido cerrado y resta).
+        if (!cuna) throw err;
+        progreso(`Separando la pieza ${paso} de ${usadas.length} con cuña…`);
+        await new Promise(res => setTimeout(res, 0));
+        try { r = await cuna(p.malla, mask, p.col, D, m2 => D > 0 ? cortarConProfundidad(p.malla, m2, D, p.col, { comprobar, nombre: `«Objeto ${L + 1}»` }) : cortarPorSeleccion(p.malla, m2, { color: p.col })); }
+        catch (err2) {
+          // Ni la tapa ni la cuña pudieron: si el borde es casi plano (o lo bastante parecido a un plano),
+          // se corta con un plano. Si tampoco, se avisa del error de siempre.
+          progreso(`Separando la pieza ${paso} de ${usadas.length} con un plano…`);
+          await new Promise(res => setTimeout(res, 0));
+          r = cortePlanoLocal(p.malla, mask, p.col, L) || cortePlanoLocal(p.malla, mask, p.col, L, { flexible: true });
+          if (!r) throw err2;
         }
       }
-      for (const [L, x] of salen) meter(L, x);
-      cola = sig; pendientes.splice(0, pendientes.length, ...pendientes.filter(L => !num.has(L)));
-    } catch (err) { console.warn('Vóxeles: no se pudo, se usa la cuña', err); }
-  }
-  paso = 0;
-  for (const L of pendientes) {
-    paso++; const sig = [];
-    for (const p of cola) {
-      const mask = Uint8Array.from(p.col, c => ((c / 64) | 0) === L ? 1 : 0), n = mask.reduce((s, x) => s + x, 0);
-      if (!n) { sig.push(p); continue; }
-      if (n === mask.length) { meter(L, p); continue; }
-      progreso(`Separando con cuña la pieza ${paso} de ${pendientes.length}…`);
-      await new Promise(r => setTimeout(r, 0));
-      const D = profundidades?.get(L);
-      let r;
-      try { r = D > 0 ? cortarConProfundidad(p.malla, mask, D, p.col, { comprobar, nombre: `«Objeto ${L + 1}»` }) : cortarPorSeleccion(p.malla, mask, { color: p.col }); }
-      catch (err) {
-        if (!(D > 0)) { try { r = cortePlanoLocal(p.malla, mask, p.col, L); } catch (e) { r = null; } }
-        // Borde ondulado: falda con fondo plano (misma tapa para las dos piezas).
-        if (!r && !(D > 0)) { try { r = corteFalda(p.malla, mask, p.col, L); } catch (e) { r = null; } }
-        // Borde ondulado: plano optimizado (el corte sigue el plano que más coincide con la pintura).
-        if (!r && !(D > 0)) { try { r = cortePlanoLocal(p.malla, mask, p.col, L, { flexible: true }); } catch (e) { r = null; } }
-        if (!r) {
-          // Se corta con la estrategia del Bisturí cuña (sólido cerrado y resta).
-          r = await cuna(p.malla, mask, p.col, D, m2 => D > 0 ? cortarConProfundidad(p.malla, m2, D, p.col, { comprobar, nombre: `«Objeto ${L + 1}»` }) : cortarPorSeleccion(p.malla, m2, { color: p.col }));
-        }
-      }
+      if (globalThis.__dbgV) console.log('diag corte', L, r.metodo || r.cuna || 'tapa', r.piezas.map(q => q.lado + ':' + JSON.stringify(analizar(q.malla)).slice(0, 90)).join(' | '));
       for (const q of r.piezas) (q.lado === 'seleccion' ? meter(L, { malla: q.malla, col: q.color }) : sig.push({ malla: q.malla, col: q.color }));
     }
     cola = sig;
   }
   for (const p of cola) meter(ultima, p);
-  // Limpieza final con Manifold: quita triángulos de área casi nula (vienen a veces del modelo original o
-  // del corte) que el revisor contaría como bordes abiertos. Si no se puede, la pieza queda como estaba.
-  if (limpiar) {
-    let NM = null; try { NM = await import('./nucleo-manifold.js?v=20261208d'); await NM.cargarManifold(); } catch (e) { NM = null; }
-    if (NM) {
-      let mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity]; for (let i = 0; i < m.pos.length; i++) { const k = i % 3; if (m.pos[i] < mn[k]) mn[k] = m.pos[i]; if (m.pos[i] > mx[k]) mx[k] = m.pos[i]; }
-      const tol = 1e-6 * Math.hypot(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]);
-      progreso('Limpiando las piezas…'); await new Promise(r => setTimeout(r, 0));
-      for (const lista of salida.values()) for (const x of lista) {
-        try { const r = NM.limpiarMalla(x.malla, x.col, tol); const ok = r && r.tri.length && analizar({ pos: r.pos, tri: r.tri }).cerrada; if (globalThis.__dbgV) console.log('limpiar', x.malla.tri.length / 3, '→', r ? r.tri.length / 3 : null, ok); if (ok) { x.malla = { pos: r.pos, tri: r.tri }; x.col = r.color; } } catch (e) { if (globalThis.__dbgV) console.log('limpiar error', e.message); }
-      }
-    }
-  }
   return [...salida.entries()].map(([etiqueta, mallas]) => ({ etiqueta, mallas }));
-}
-
-// ===================== Separar en segundo plano (Web Worker) =====================
-// ¿Cabe la profundidad? Igual que el rayo de la página, pero sin Three.js: un rayo corto hacia dentro
-// no debe tocar otra parte de la figura. Los triángulos se reparten en una rejilla (se arma la primera vez).
-function comprobadorMalla(m, eps) {
-  let rej = null, tam = 0, mn = null;
-  const P = m.pos, T = m.tri, nf = T.length / 3;
-  const armar = () => {
-    mn = [Infinity, Infinity, Infinity]; const mx = [-Infinity, -Infinity, -Infinity];
-    for (let i = 0; i < P.length; i++) { const k = i % 3; if (P[i] < mn[k]) mn[k] = P[i]; if (P[i] > mx[k]) mx[k] = P[i]; }
-    tam = Math.max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) / 96 || 1; rej = new Map();
-    for (let f = 0; f < nf; f++) {
-      const a = 3 * T[3 * f], b = 3 * T[3 * f + 1], c = 3 * T[3 * f + 2], lo = [], hi = [];
-      for (let k = 0; k < 3; k++) { lo.push(Math.floor((Math.min(P[a + k], P[b + k], P[c + k]) - mn[k]) / tam)); hi.push(Math.floor((Math.max(P[a + k], P[b + k], P[c + k]) - mn[k]) / tam)); }
-      for (let i = lo[0]; i <= hi[0]; i++) for (let j = lo[1]; j <= hi[1]; j++) for (let k = lo[2]; k <= hi[2]; k++) { const key = (i * 1024 + j) * 1024 + k; let l = rej.get(key); if (!l) rej.set(key, l = []); l.push(f); }
-    }
-  };
-  return (p, n, D) => {
-    if (!rej) armar();
-    const o = [p[0] - n[0] * eps, p[1] - n[1] * eps, p[2] - n[2] * eps], d = [-n[0], -n[1], -n[2]], far = D * 1.02;
-    const e = [o[0] + d[0] * far, o[1] + d[1] * far, o[2] + d[2] * far], lo = [], hi = [];
-    for (let k = 0; k < 3; k++) { lo.push(Math.floor((Math.min(o[k], e[k]) - mn[k]) / tam)); hi.push(Math.floor((Math.max(o[k], e[k]) - mn[k]) / tam)); }
-    const visto = new Set();
-    for (let i = lo[0]; i <= hi[0]; i++) for (let j = lo[1]; j <= hi[1]; j++) for (let k = lo[2]; k <= hi[2]; k++) {
-      const l = rej.get((i * 1024 + j) * 1024 + k); if (!l) continue;
-      for (const f of l) {
-        if (visto.has(f)) continue; visto.add(f);
-        const a = 3 * T[3 * f], b = 3 * T[3 * f + 1], c = 3 * T[3 * f + 2];
-        const e1x = P[b] - P[a], e1y = P[b + 1] - P[a + 1], e1z = P[b + 2] - P[a + 2], e2x = P[c] - P[a], e2y = P[c + 1] - P[a + 1], e2z = P[c + 2] - P[a + 2];
-        const px = d[1] * e2z - d[2] * e2y, py = d[2] * e2x - d[0] * e2z, pz = d[0] * e2y - d[1] * e2x, det = e1x * px + e1y * py + e1z * pz;
-        if (Math.abs(det) < 1e-20) continue;
-        const inv = 1 / det, sx = o[0] - P[a], sy = o[1] - P[a + 1], sz = o[2] - P[a + 2], u = (sx * px + sy * py + sz * pz) * inv; if (u < 0 || u > 1) continue;
-        const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x, v = (d[0] * qx + d[1] * qy + d[2] * qz) * inv; if (v < 0 || u + v > 1) continue;
-        const t = (e2x * qx + e2y * qy + e2z * qz) * inv; if (t >= 0 && t <= far) return false;
-      }
-    }
-    return true;
-  };
-}
-// Para pasar sin copiar, cada arreglo debe tener su propio buffer (no una vista de otro, ni memoria de WASM).
-const propio = a => (a.byteOffset || a.buffer.byteLength !== a.byteLength || (typeof SharedArrayBuffer !== 'undefined' && a.buffer instanceof SharedArrayBuffer)) ? a.slice() : a;
-const buffersDe = partes => { const b = new Set(); for (const p of partes) for (const x of p.mallas) { x.malla = { pos: propio(x.malla.pos), tri: propio(x.malla.tri) }; b.add(x.malla.pos.buffer); b.add(x.malla.tri.buffer); if (x.col?.buffer) { x.col = propio(x.col); b.add(x.col.buffer); } } return [...b]; };
-const copiaMalla = mm => ({ pos: Float32Array.from(mm.pos), tri: Uint32Array.from(mm.tri) });
-// Separa en un Worker: la página no se congela, se ve el progreso y «cancelar()» lo detiene al instante.
-// La cuña (que usa Three.js) se pide a la página y vuelve el resultado. Si el Worker no se puede usar,
-// se separa aquí como antes.
-export function separarEnTrabajador(m, etiquetas, mat, opciones = {}) {
-  const { progreso = () => {}, comprobar = null, cuna = null, ...resto } = opciones;
-  let w = null, cancelado = false, rechazar = null;
-  const promesa = new Promise((resolve, reject) => {
-    rechazar = reject;
-    const local = () => { globalThis.__sepModo = 'local'; separar(m, etiquetas, mat, opciones).then(resolve, reject); };
-    try { w = new Worker(new URL(import.meta.url), { type: 'module' }); } catch (e) { local(); return; }
-    let arrancó = false;
-    w.onerror = ev => { ev.preventDefault?.(); w.terminate(); w = null; if (cancelado) return; if (!arrancó) local(); else reject(new Error(ev.message || 'Falló el trabajo en segundo plano')); };
-    w.onmessage = async ({ data }) => {
-      if (data.tipo === 'listo') { arrancó = true; globalThis.__sepModo = 'trabajador'; return; }
-      if (data.tipo === 'progreso') { progreso(data.texto); return; }
-      if (data.tipo === 'cuna') {
-        try {
-          const { malla, mask, col, D, nombre } = data;
-          if (!cuna) throw new Error('No se pudo separar esta zona.');
-          const r = await cuna(malla, mask, col, D, m2 => D > 0 ? cortarConProfundidad(malla, m2, D, col, { comprobar, nombre }) : cortarPorSeleccion(malla, m2, { color: col }));
-          const piezas = r.piezas.map(q => ({ lado: q.lado, malla: copiaMalla(q.malla), color: Int16Array.from(q.color) }));
-          w?.postMessage({ tipo: 'cunaRespuesta', n: data.n, piezas }, piezas.flatMap(q => [q.malla.pos.buffer, q.malla.tri.buffer, q.color.buffer]));
-        } catch (e) { w?.postMessage({ tipo: 'cunaRespuesta', n: data.n, error: String(e && e.message || e) }); }
-        return;
-      }
-      if (data.tipo === 'fin') { w.terminate(); w = null; resolve(data.partes); return; }
-      if (data.tipo === 'falla') { w.terminate(); w = null; reject(new Error(data.mensaje)); }
-    };
-    const mm = copiaMalla(m), et = Int32Array.from(etiquetas), ma = mat ? Int16Array.from(mat) : null;
-    const lim = resto.limites || limitesEquipo();
-    w.postMessage({ tipo: 'separar', pos: mm.pos, tri: mm.tri, etiquetas: et, mat: ma, conComprobar: !!comprobar, opciones: { ...resto, limites: lim } },
-      [mm.pos.buffer, mm.tri.buffer, et.buffer, ...(ma ? [ma.buffer] : [])]);
-  });
-  promesa.cancelar = () => { cancelado = true; if (w) { w.terminate(); w = null; } rechazar?.(Object.assign(new Error('Cancelado'), { cancelado: true })); };
-  return promesa;
-}
-// Lado del Worker.
-async function separarDentro(data) {
-  const m = { pos: data.pos, tri: data.tri }, pend = new Map(); let n = 0;
-  self.__cunaPend = pend;
-  let diag = 0; { const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity]; for (let i = 0; i < m.pos.length; i++) { const k = i % 3; if (m.pos[i] < mn[k]) mn[k] = m.pos[i]; if (m.pos[i] > mx[k]) mx[k] = m.pos[i]; } diag = Math.hypot(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]); }
-  const cuna = (malla, mask, col, D) => new Promise((res, rej) => {
-    const k = ++n; pend.set(k, { res, rej });
-    const mm = copiaMalla(malla), mk = Uint8Array.from(mask), cc = Int16Array.from(col);
-    postMessage({ tipo: 'cuna', n: k, malla: mm, mask: mk, col: cc, D, nombre: 'la pieza' }, [mm.pos.buffer, mm.tri.buffer, mk.buffer, cc.buffer]);
-  });
-  try {
-    const partes = await separar(m, data.etiquetas, data.mat, { ...data.opciones, progreso: texto => postMessage({ tipo: 'progreso', texto }), cuna, comprobar: data.conComprobar ? comprobadorMalla(m, diag * 1e-4) : null });
-    postMessage({ tipo: 'fin', partes }, buffersDe(partes));
-  } catch (e) { postMessage({ tipo: 'falla', mensaje: String(e && e.message || e) }); }
 }
 
 export function setupSeparacionInteligente(ctx) {
@@ -1087,11 +699,6 @@ export function setupSeparacionInteligente(ctx) {
     let t = null; if (t0) { t0.updateWorldMatrix(true, false); t = new THREE.Mesh(t0.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })); t.matrixWorld.copy(t0.matrixWorld); t.matrixAutoUpdate = false; }
     return {
       cuna: ctx.cortarConCuna,
-      // grosor mínimo que imprime la boquilla (mm): paredes de la llave y de su ranura
-      // (si el modelo todavía está a escala muy pequeña, se usa una parte de su tamaño)
-      // holgura entre la llave y su hueco (como los encajes: ¾ de la boquilla, mínimo 0,25 mm)
-      holgura: Math.min(Math.max(.25, .75 * (Number(document.getElementById('nozzle')?.value) || .4)), (estado?.diag || 1e9) * .002),
-      pared: Math.min(Math.max(1.2, 4 * (Number(document.getElementById('nozzle')?.value) || .4)), (estado?.diag || 1e9) * .008),
       profundidades: estado?.prof,
       // ¿Cabe la profundidad? Un rayo hacia dentro no debe salir por el otro lado de la figura.
       comprobar: t ? (p, n, D) => { o.set(p[0] - n[0] * eps, p[1] - n[1] * eps, p[2] - n[2] * eps); d.set(-n[0], -n[1], -n[2]); ray.set(o, d); ray.near = 0; ray.far = D * 1.02; return !ray.intersectObject(t, false).length; } : null
@@ -1155,7 +762,7 @@ export function setupSeparacionInteligente(ctx) {
       const version = estado.version;
       if (estado.cachePartes?.version !== version) {
         let partes = null;
-        try { partes = await separarEnTrabajador(estado.m, estado.etiquetas, estado.mat, opcionesCorte()); } catch (err) { console.warn('Vista previa:', err.message); }
+        try { partes = await separar(estado.m, estado.etiquetas, estado.mat, opcionesCorte()); } catch (err) { console.warn('Vista previa:', err.message); }
         if (!estado || estado.version !== version) return;
         if (partes) estado.cachePartes = { version, partes };
       }
@@ -1327,9 +934,13 @@ export function setupSeparacionInteligente(ctx) {
   q('.si-agregar').onclick = () => herramienta('agregar');
   q('.si-quitar').onclick = () => herramienta('quitar');
   q('.si-modo').onclick = () => {
-    modoPieza = !modoPieza; q('.si-modo').textContent = modoPieza ? 'Pincel: Pieza' : 'Pincel: Trozo';
-    q('.si-modo').classList.toggle('activo', modoPieza);
-    status(modoPieza ? 'Pincel: Pieza — cada parte suelta que toques pasa entera a la pieza activa, sin corte. El cuerpo principal no se pasa.' : 'Pincel: Trozo — pinta solo la zona que tocas.');
+    // Tres modos, en ciclo: Trozo → Pieza → Objeto fino → Trozo.
+    if (!modoPieza && !modoFino) modoPieza = true; else if (modoPieza) { modoPieza = false; modoFino = true; } else modoFino = false;
+    q('.si-modo').textContent = modoPieza ? 'Pincel: Pieza' : modoFino ? 'Pincel: Objeto fino' : 'Pincel: Trozo';
+    q('.si-modo').classList.toggle('activo', modoPieza || modoFino);
+    status(modoPieza ? 'Pincel: Pieza — cada parte suelta que toques pasa entera a la pieza activa, sin corte. El cuerpo principal no se pasa.'
+      : modoFino ? 'Pincel: Objeto fino — toca un objeto fino (estetoscopio, cordón, asa, diadema) y se pinta entero, siguiendo su grosor.'
+      : 'Pincel: Trozo — pinta solo la zona que tocas.');
   };
   q('.si-unir').onclick = () => botonUnir();
   q('.si-unir-cancelar').onclick = () => cancelarUnion();
@@ -1347,15 +958,7 @@ export function setupSeparacionInteligente(ctx) {
       estado.pequenas = nuevo; nuevo = pq; colorear(null); estado.version = (estado.version || 0) + 1;
     }
     marcar([nuevo]); estado.herr = null; pintarChips(); status(`Objeto ${estado.activa + 1}: pulsa «Agregar» y pinta sobre el modelo las zonas que van en esta pieza.`); };
-  q('.si-cancelar').onclick = () => {
-    // Durante el corte: se detiene el trabajo y se vuelve a pintar los colores.
-    if (estado?.ocupado && estado.trabajo) {
-      estado.trabajo.cancelar(); estado.trabajo = null; estado.ocupado = false;
-      barra.querySelectorAll('button').forEach(x => x.disabled = false);
-      return status('Separación detenida; el modelo no cambió.');
-    }
-    salir(); status('Separación inteligente cancelada; el modelo no cambió.');
-  };
+  q('.si-cancelar').onclick = () => { salir(); status('Separación inteligente cancelada; el modelo no cambió.'); };
   // «Separar»: dos formas, el objeto elegido o todo.
   const menuSep = q('.si-menu-separar');
   q('.si-separar').onclick = () => {
@@ -1545,7 +1148,7 @@ export function setupSeparacionInteligente(ctx) {
       // Si la malla no lo permite, se muestran las zonas sin tapa.
       let partes = estado.cachePartes?.version === estado.version ? estado.cachePartes.partes : null;
       if (!partes) {
-        try { partes = await separarEnTrabajador(estado.m, estado.etiquetas, estado.mat, opcionesCorte()); estado.cachePartes = { version: estado.version, partes }; }
+        try { partes = await separar(estado.m, estado.etiquetas, estado.mat, opcionesCorte()); estado.cachePartes = { version: estado.version, partes }; }
         catch (err) { if (/atraviesa/.test(err.message)) { status('No se pudo mostrar la vista previa: ' + err.message); return false; } console.warn('Vista previa sin tapas:', err.message); partes = null; }
         if (!estado) return false;
       }
@@ -1609,7 +1212,7 @@ export function setupSeparacionInteligente(ctx) {
   const radioPincel = punto => { const px = Number(q('.si-tam input').value) || 30; return window.bisturiPincel?.radioMundo(punto, px) ?? estado.diag * px / 1000; };
   // Modo del pincel: «Trozo» pinta solo lo que toca; «Pieza» pasa entera cada parte suelta que toca
   // (sin corte). En modo «Pieza» la parte suelta más grande (el cuerpo) queda protegida.
-  let modoPieza = false;
+  let modoPieza = false, modoFino = false;
   function partesSueltas() {
     if (!estado.comp) estado.comp = componentes(estado.m, estado.topo);
     if (!estado.carasComp) {
@@ -1662,8 +1265,20 @@ export function setupSeparacionInteligente(ctx) {
       pintarChips(); return;
     }
     const antes = estado.etiquetas.slice();
+    // «Pincel: Objeto fino»: un toque pinta todo el objeto fino que sigue desde ahí con el mismo grosor.
+    if (modoFino && estado.herr === 'agregar' && estado.activa !== null) {
+      const g = golpe(e), zona = g ? finoEn(g.f) : null;
+      if (zona) {
+        const L = estado.activa, et = estado.etiquetas, cambiadas = [];
+        for (const f of zona) if (et[f] !== L && !estado.ocultas.has(et[f])) { et[f] = L; cambiadas.push(f); }
+        if (cambiadas.length) { colorear(cambiadas); estado.cambios = true; estado.version = (estado.version || 0) + 1; status(`Objeto fino añadido a «Objeto ${L + 1}» (${zona.length} caras). Dos toques seguidos lo quitan.`); }
+        pintarChips(); ultimoToque = { t: ahora, x: e.clientX, y: e.clientY, antes }; return;
+      }
+      status('Ahí no se encontró un objeto fino (la zona es gruesa o se une a algo de su mismo grosor por todos lados). Pinta con el pincel normal.');
+      ultimoToque = { t: ahora, x: e.clientX, y: e.clientY, antes }; return;
+    }
     // «Pincel: Trozo»: un toque sin arrastrar marca el relieve completo (una ceja, un botón) hasta su pliegue.
-    if (!modoPieza && estado.herr === 'agregar' && estado.activa !== null) {
+    if (!modoPieza && !modoFino && estado.herr === 'agregar' && estado.activa !== null) {
       const g = golpe(e), zona = g ? relieveEn(g.f) : null;
       if (zona) {
         const L = estado.activa, et = estado.etiquetas, cambiadas = [];
@@ -1674,6 +1289,33 @@ export function setupSeparacionInteligente(ctx) {
     }
     pintar(e); pintarChips();
     ultimoToque = { t: ahora, x: e.clientX, y: e.clientY, antes };
+  }
+  // Objeto fino: desde la cara tocada se recorren las caras vecinas mientras el grosor (distancia hasta la
+  // pared de enfrente) se parezca al del punto tocado. Se para donde el objeto se apoya en algo más grueso
+  // (el estetoscopio sobre la chaqueta). Si sale demasiado grande (más del 25 % de la figura), no vale.
+  function finoEn(f0) {
+    const { m, topo } = estado, nf = m.tri.length / 3;
+    if (!estado.grosor) estado.grosor = crearGrosor(m);
+    const G = estado.grosor, gem = topo.gemela;
+    // Grosor de referencia: la mediana alrededor del punto tocado (un toque en un borde no lo falsea).
+    const cerca = [f0], v0 = new Set([f0]);
+    for (let i = 0; i < cerca.length && cerca.length < 40; i++) for (let k = 0; k < 3; k++) { const g = gem[3 * cerca[i] + k]; if (g < 0) continue; const F = (g / 3) | 0; if (!v0.has(F)) { v0.add(F); cerca.push(F); } }
+    const gs = cerca.map(f => G.grosorDe(f)).sort((a, b) => a - b), t0 = gs[gs.length >> 1];
+    if (globalThis.__dbgV) console.log('fino t0/diag', (t0 / G.diag).toFixed(4));
+    if (!(t0 > 0) || t0 >= G.maxD * .99 || t0 > (globalThis.__finoMax || .06) * G.diag) return null; // zona gruesa (una pierna, el cuerpo): no es un objeto fino
+    const lo = t0 * .55, hi = t0 * 1.7, visto = new Uint8Array(nf), zona = [f0]; visto[f0] = 1;
+    for (let i = 0; i < zona.length; i++) {
+      const f = zona[i];
+      for (let k = 0; k < 3; k++) {
+        const g = gem[3 * f + k]; if (g < 0) continue; const F = (g / 3) | 0; if (visto[F]) continue; visto[F] = 1;
+        const t = G.grosorDe(F); if (t < lo || t > hi) continue;
+        zona.push(F); if (zona.length > nf * .25) return null;
+      }
+    }
+    // Huecos pequeños dentro (caras sueltas con un grosor raro, rodeadas por el objeto): se incluyen.
+    const dentro = new Set(zona);
+    for (const f of zona) for (let k = 0; k < 3; k++) { const g = gem[3 * f + k]; if (g < 0) continue; const F = (g / 3) | 0; if (dentro.has(F)) continue; let n = 0; for (let j = 0; j < 3; j++) { const h = gem[3 * F + j]; if (h >= 0 && dentro.has((h / 3) | 0)) n++; } if (n >= 2) { dentro.add(F); zona.push(F); } }
+    return zona.length >= 20 ? zona : null;
   }
   // Relieve: caras unidas alrededor de la cara tocada, hasta un pliegue marcado (más de 28°) o un valle
   // (la superficie se dobla hacia arriba, como en la base de una ceja). Solo vale si queda cerrado y es
@@ -2013,21 +1655,19 @@ export function setupSeparacionInteligente(ctx) {
     if (usadas.size < 2) return status('Solo hay una pieza: pulsa «+ Nueva pieza» y pinta la zona que quieres separar.');
     if (modo === 'este') return separarEste();
     if (!ctx.meshes.includes(estado.target) || estado.target.geometry !== estado.geo) { salir(); return status('La pieza cambió; vuelve a pulsar «Separación inteligente».'); }
-    estado.ocupado = true; barra.querySelectorAll('button').forEach(x => x.disabled = !x.classList.contains('si-cancelar'));
+    estado.ocupado = true; barra.querySelectorAll('button').forEach(x => x.disabled = true);
     // Reloj de arena mientras dura el corte (se deja pintar un fotograma antes del cálculo).
     window.bisturiEspera?.(true, 'Separando piezas…'); await new Promise(r => requestAnimationFrame(() => setTimeout(r, 30)));
     try {
-      let partes = estado.cachePartes?.version === estado.version ? estado.cachePartes.partes : null;
-      if (!partes) { estado.trabajo = separarEnTrabajador(estado.m, estado.etiquetas, estado.mat, { ...opcionesCorte(), progreso: status }); partes = await estado.trabajo; }
+      const partes = estado.cachePartes?.version === estado.version ? estado.cachePartes.partes : await separar(estado.m, estado.etiquetas, estado.mat, { ...opcionesCorte(), progreso: status });
       partes.sort((a, b) => a.etiqueta - b.etiqueta);
       const target = estado.target; salir();
       // Cada pieza se llama como su color en la barra («Objeto 3» es el color 3), también si antes se separó alguna con «Separar este».
       ctx.aplicar(target, partes, i => `Objeto ${partes[i].etiqueta + 1}`);
       status(`Separación hecha: ${partes.length} pieza(s), con el nombre de su color («Objeto …»). Toca el nombre de una pieza en la lista para cambiarlo.`);
     } catch (err) {
-      if (err?.cancelado) return;
       console.error(err);
-      if (estado) { estado.ocupado = false; estado.trabajo = null; barra.querySelectorAll('button').forEach(x => x.disabled = false); }
+      if (estado) { estado.ocupado = false; barra.querySelectorAll('button').forEach(x => x.disabled = false); }
       status('No se pudo separar: ' + err.message + (/cerrado/.test(err.message) ? ' Usa «Reparar malla» y vuelve a intentarlo.' : ''));
       if (/cerrado/.test(err.message) && estado) { const t = estado.target; salir(); ctx.revisar?.([t]); }
     } finally { window.bisturiEspera?.(false); }
@@ -2039,12 +1679,11 @@ export function setupSeparacionInteligente(ctx) {
     if (!cuenta.size) return status('Ese objeto es toda la pieza: no hay nada que separar.');
     const base = [...cuenta].sort((a, b) => b[1] - a[1])[0][0];
     if (!ctx.meshes.includes(estado.target) || estado.target.geometry !== estado.geo) { salir(); return status('La pieza cambió; vuelve a pulsar «Separación inteligente».'); }
-    estado.ocupado = true; barra.querySelectorAll('button').forEach(x => x.disabled = !x.classList.contains('si-cancelar'));
+    estado.ocupado = true; barra.querySelectorAll('button').forEach(x => x.disabled = true);
     window.bisturiEspera?.(true, `Separando «Objeto ${A + 1}»…`); await new Promise(r => requestAnimationFrame(() => setTimeout(r, 30)));
     try {
       const et2 = Int32Array.from(estado.etiquetas, e => e === A ? A : base);
-      estado.trabajo = separarEnTrabajador(estado.m, et2, estado.mat, { ...opcionesCorte(), progreso: status });
-      const partes = await estado.trabajo;
+      const partes = await separar(estado.m, et2, estado.mat, { ...opcionesCorte(), progreso: status });
       partes.sort((a, b) => a.etiqueta - b.etiqueta);
       const target = estado.target, nombre = target.name, her = { ...herenciaDe(), geo: null, quitar: A, base };
       guardados.set(target, herenciaDe());
@@ -2058,9 +1697,8 @@ export function setupSeparacionInteligente(ctx) {
       } finally { cambiandoObjetivo = false; }
       status(`«Objeto ${A + 1}» separado: ya es una pieza (puedes moverla, cortarla u ocultarla). Sigue con el resto o pulsa «Separar».`);
     } catch (err) {
-      if (err?.cancelado) return;
       console.error(err);
-      if (estado) { estado.ocupado = false; estado.trabajo = null; barra.querySelectorAll('button').forEach(x => x.disabled = false); }
+      if (estado) { estado.ocupado = false; barra.querySelectorAll('button').forEach(x => x.disabled = false); }
       status('No se pudo separar: ' + err.message + (/cerrado/.test(err.message) ? ' Usa «Reparar malla» y vuelve a intentarlo.' : ''));
     } finally { window.bisturiEspera?.(false); }
   }
@@ -2752,10 +2390,7 @@ function mensajeSimplificar(data) {
 // partes por la forma («forma») y simplificación de mallas («simplificar», hoy desactivada).
 if (typeof WorkerGlobalScope !== 'undefined' && typeof self !== 'undefined' && self instanceof WorkerGlobalScope) {
   let prep = null, clave = null;
-  postMessage({ tipo: 'listo' });
   self.onmessage = ({ data }) => {
-    if (data.tipo === 'separar') { separarDentro(data); return; }
-    if (data.tipo === 'cunaRespuesta') { const p = self.__cunaPend?.get(data.n); if (p) { self.__cunaPend.delete(data.n); if (data.error) p.rej(new Error(data.error)); else p.res({ piezas: data.piezas }); } return; }
     if (data.tipo === 'simplificar') { mensajeSimplificar(data); return; }
     if (data.tipo === 'partesForma') {
       try { const r = partesPorForma({ pos: data.pos, tri: data.tri }, { gemela: data.gemela }); postMessage({ id: data.id, etiquetas: r.etiquetas, total: r.total }, [r.etiquetas.buffer]); }

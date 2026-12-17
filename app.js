@@ -27,10 +27,10 @@ import {recoverBedLayout,assertBedLayoutRoundTrip} from './bed-project-roundtrip
 import {bedViewTransition,captureBedPlacementState} from './bed-view-switch.js';
 import {sliceMeshByWorldPlane} from './plane-cut.js?v=20261204c';
 import {setupCortePlano} from './corte-plano.js?v=20261204a';
-import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261208q';
-import {setupBisturiMagnetico} from './bisturi-magnetico.js?v=20261208q';
-import {setupBisturiCurvo,setupBisturiCuna} from './bisturi-curvo.js?v=20261208a';
-import {setupBisturi} from './bisturi-herramientas.js?v=20261208a';
+import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261216l';
+import {setupBisturiMagnetico} from './bisturi-magnetico.js?v=20261215b';
+import {setupBisturiCurvo,setupBisturiCuna} from './bisturi-curvo.js?v=20261204a';
+import {setupBisturi} from './bisturi-herramientas.js?v=20261204a';
 import {repararUnionesT} from './mesh-tjunction.js?v=20261108o';
 import {cruzaCuadrado,pegarFuera} from './plano-finito.js?v=20261108p';
 import {detectarZona} from './bisturi-auto.js?v=20261108o';
@@ -308,7 +308,9 @@ function refreshCutGuide(){
   const extent=new THREE.Box3().setFromObject(selected).getSize(new THREE.Vector3()).length()*1.3;
   cutGuide.position.copy(onPlane);cutGuide.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),normal);cutGuide.scale.set(Math.max(extent,1),Math.max(extent,1),1);planeHandle.visible=touchPlaneActive;cutGuide.visible=true;
 }
-function setGuide(on){showCutGuide=on;if(!on)planeDrag=null;refreshCutGuide();$('previewCutBtn').textContent=on?'Ocultar plano de corte':'Mostrar plano de corte';$('mobilePreviewCut').textContent=on?'Ocultar plano':'Ver plano'}
+// El plano aparece en la mitad de la figura: al mostrarlo y cada vez que se cambia de eje.
+function centrarPlano(){for(const id of ['cutPercent','mobileCutPercent'])if($(id))$(id).value='50';if($('mobileCutValue'))$('mobileCutValue').textContent='50%'}
+function setGuide(on){if(on&&!showCutGuide)centrarPlano();showCutGuide=on;if(!on)planeDrag=null;refreshCutGuide();$('previewCutBtn').textContent=on?'Ocultar plano de corte':'Mostrar plano de corte';$('mobilePreviewCut').textContent=on?'Ocultar plano':'Ver plano'}
 function syncResultButtons(){const can=!!cutPair&&cutPair.every(m=>meshes.includes(m));$('showCutResult').disabled=!can;$('mobileShowCutResult').disabled=!can;const label=explode?'Reunir piezas':'Separar piezas para revisar';$('showCutResult').textContent=label;$('mobileShowCutResult').textContent=label;}
 
 function syncPlaneTouchUI(){
@@ -1308,7 +1310,7 @@ function download(data,name,mime){return guardarArchivos([{blob:aBlob(data,mime)
 const SIMP_DESDE=Infinity,SIMP_TOLERANCIA=.0005,SIMP_MINIMO=80000;
 let trabajadorSimp=null,simpId=0;
 function simplificarGeometria(geo,objetivo,alAvanzar){
- trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261208q',import.meta.url),{type:'module'});
+ trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261216l',import.meta.url),{type:'module'});
  const id=++simpId,pos=geo.attributes.position,col=geo.attributes.color;
  const P=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){P[3*i]=pos.getX(i);P[3*i+1]=pos.getY(i);P[3*i+2]=pos.getZ(i)}
  let C=null;if(col){C=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){C[3*i]=col.getX(i);C[3*i+1]=col.getY(i);C[3*i+2]=col.getZ(i)}}
@@ -2426,6 +2428,8 @@ async function encastreCurvo(pair,c){
   if(bedMode||explode||xray)return status('Vuelve a la vista ensamblada del modelo y desactiva Rayos X.');
   if(c.shape==='dovetail')return status('No se pudo agregar el encaje: la cola de milano necesita una cara de corte plana. Elige otro tipo.');
   const {a:m,b:mate,caras,datos:A}=pair.curva,P=A.p,T=A.tri,minWall=Number($('pegMinWall').value)||1.2;
+  // La malla está en sus coordenadas propias; las medidas del encaje, en mm (el modelo puede estar escalado).
+  const sc=(()=>{const v=new THREE.Vector3();m.updateWorldMatrix(true,false);m.getWorldScale(v);return (Math.abs(v.x)+Math.abs(v.y)+Math.abs(v.z))/3||1})();
   status('Calculando encajes…');await new Promise(r=>requestAnimationFrame(()=>setTimeout(r,20)));
   // Borde de la cara compartida.
   // (por posición: la malla puede no tener los vértices compartidos)
@@ -2438,18 +2442,25 @@ async function encastreCurvo(pair,c){
   for(let i=0;i<caras.length;i+=pasoC){const q=cen(caras[i]);let d=Infinity;for(const v of bordeS)d=Math.min(d,Math.hypot(P[3*v]-q[0],P[3*v+1]-q[1],P[3*v+2]-q[2]));cand.push({q,d,f:caras[i]})}
   cand.sort((x,y)=>y.d-x.d);
   const rad=(c.shape==='rectangular'?Math.hypot(Number($('rectWidth').value),Number($('rectHeight').value))/2:c.diameter/2)+c.clearance;
-  const elegidos=[];for(const k of cand){if(k.d<rad+minWall)break;if(elegidos.every(e=>Math.hypot(e.q[0]-k.q[0],e.q[1]-k.q[1],e.q[2]-k.q[2])>=c.spacing))elegidos.push(k);if(elegidos.length>=c.count)break}
-  if(!elegidos.length)return status(`No se pudo agregar el encaje: no cabe uno de Ø${(2*rad).toFixed(1)} mm con pared de ${minWall} mm en la cara del corte.`);
   // Normal local de la cara alrededor de cada punto (sale de «m» hacia «mate»).
-  const normalEn=q=>{let nx=0,ny=0,nz=0;for(const f of caras){const z=cen(f);if(Math.hypot(z[0]-q[0],z[1]-q[1],z[2]-q[2])>rad*1.5)continue;const i=3*T[3*f],j=3*T[3*f+1],k=3*T[3*f+2];const ux=P[j]-P[i],uy=P[j+1]-P[i+1],uz=P[j+2]-P[i+2],vx=P[k]-P[i],vy=P[k+1]-P[i+1],vz=P[k+2]-P[i+2];nx+=uy*vz-uz*vy;ny+=uz*vx-ux*vz;nz+=ux*vy-uy*vx}return new THREE.Vector3(nx,ny,nz).normalize()};
+  const normalEn=q=>{let nx=0,ny=0,nz=0;for(const f of caras){const z=cen(f);if(Math.hypot(z[0]-q[0],z[1]-q[1],z[2]-q[2])*sc>rad*1.5)continue;const i=3*T[3*f],j=3*T[3*f+1],k=3*T[3*f+2];const ux=P[j]-P[i],uy=P[j+1]-P[i+1],uz=P[j+2]-P[i+2],vx=P[k]-P[i],vy=P[k+1]-P[i+1],vz=P[k+2]-P[i+2];nx+=uy*vz-uz*vy;ny+=uz*vx-ux*vz;nz+=ux*vy-uy*vx}return new THREE.Vector3(nx,ny,nz).normalize()};
+  // Dirección común de salida (normal media de toda la cara): todos los pines van paralelos a ella para que
+  // las piezas se puedan juntar. Solo si la cara entera mira hacia ese lado (si no, cada pin sigue su normal).
+  let dirComun=null;{let sx=0,sy=0,sz=0,at=0,tot=0;const nf=[];for(const f of caras){const i=3*T[3*f],j=3*T[3*f+1],k=3*T[3*f+2];const ux=P[j]-P[i],uy=P[j+1]-P[i+1],uz=P[j+2]-P[i+2],vx=P[k]-P[i],vy=P[k+1]-P[i+1],vz=P[k+2]-P[i+2];const x=uy*vz-uz*vy,y=uz*vx-ux*vz,z=ux*vy-uy*vx;sx+=x;sy+=y;sz+=z;nf.push([x,y,z])}
+    const l=Math.hypot(sx,sy,sz);if(l>0){const d=[sx/l,sy/l,sz/l];for(const q of nf){const a=Math.hypot(...q);tot+=a;if(q[0]*d[0]+q[1]*d[1]+q[2]*d[2]<-0.1*a)at+=a}if(at<=0.25*tot)dirComun=new THREE.Vector3(...d)}}
+  // Puntos elegidos: lejos del borde (pared suficiente) y, con dirección común, donde la cara es casi
+  // perpendicular a ella (el pin entra recto y la boca del hueco queda limpia).
+  const elegidos=[];for(const k of cand){if(k.d*sc<rad+minWall)break;if(dirComun&&normalEn(k.q).dot(dirComun)<0.85)continue;if(elegidos.every(e=>Math.hypot(e.q[0]-k.q[0],e.q[1]-k.q[1],e.q[2]-k.q[2])*sc>=c.spacing))elegidos.push(k);if(elegidos.length>=c.count)break}
+  if(globalThis.__dbgV)console.log('encaje curvo',JSON.stringify({caras:caras.length,borde:borde.length,dmax:cand[0]?.d,rad,minWall,dir:dirComun&&dirComun.toArray(),cos:cand.slice(0,5).map(k=>normalEn(k.q).dot(dirComun||normalEn(k.q)))}));
+  if(!elegidos.length)return status(`No se pudo agregar el encaje: no cabe uno de Ø${(2*rad).toFixed(1)} mm con pared de ${minWall} mm en una parte casi plana de la cara del corte.`);
   // Grosor de cada pieza a lo largo del eje (para no atravesarla).
   const rc=new THREE.Raycaster();
   const dobles=new Map(),doble=mesh=>{let d=dobles.get(mesh);if(!d){d=new THREE.Mesh(mesh.geometry,new THREE.MeshBasicMaterial({side:THREE.DoubleSide}));dobles.set(mesh,d)}mesh.updateWorldMatrix(true,false);d.matrixWorld.copy(mesh.matrixWorld);return d};
   const grosor=(mesh,o,dir)=>{const D=doble(mesh),Mw=D.matrixWorld,ow=o.clone().addScaledVector(dir,1e-3).applyMatrix4(Mw),dw=dir.clone().transformDirection(Mw);rc.set(ow,dw);rc.near=0;rc.far=500;const h=rc.intersectObject(D,false).find(x=>x.distance>1e-3);if(!h)return 0;const s=new THREE.Vector3();mesh.getWorldScale(s);return h.distance/((s.x+s.y+s.z)/3)};
   const piezas=[];
   for(const e of elegidos){
-    const o=new THREE.Vector3(...e.q),n=normalEn(e.q);
-    const tM=grosor(m,o,n.clone().negate()),tO=grosor(mate,o,n);
+    const o=new THREE.Vector3(...e.q),n=dirComun?dirComun.clone():normalEn(e.q);
+    const tM=grosor(m,o,n.clone().negate())*sc,tO=grosor(mate,o,n)*sc;
     const hM=Math.min(c.shape==='alignment'?c.depth/2:c.depth,tM-minWall),hO=Math.min(c.shape==='alignment'?c.depth/2:c.depth,tO-minWall);
     piezas.push({o,n,hM,hO,tM,tO});
   }
@@ -2459,7 +2470,7 @@ async function encastreCurvo(pair,c){
   const csg=await loadCSG(),ev=new csg.Evaluator();ev.attributes=['position'];ev.useGroups=true;
   const prisma=(r,largo,o,n,inicio)=>{ // cilindro o caja a lo largo de n, desde o+n·inicio, con «largo» mm
     const g=c.shape==='rectangular'?new THREE.BoxGeometry(2*r*Number($('rectWidth').value)/Math.hypot(Number($('rectWidth').value),Number($('rectHeight').value)),largo,2*r*Number($('rectHeight').value)/Math.hypot(Number($('rectWidth').value),Number($('rectHeight').value))):new THREE.CylinderGeometry(r,r,largo,40,1);
-    g.translate(0,inicio+largo/2,0);g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),n));g.translate(o.x,o.y,o.z);return g};
+    g.scale(1/sc,1/sc,1/sc);g.translate(0,(inicio+largo/2)/sc,0);g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),n));g.translate(o.x,o.y,o.z);return g};
   const capMat=new THREE.MeshStandardMaterial({color:0xd5c2a5,roughness:.8,side:THREE.DoubleSide});capMat.userData.bisturiTapa=true;
   // Para la operación booleana la malla va soldada (vértices compartidos): así sale cerrada.
   const soldada=src=>{const p=src.attributes.position,ix=src.index,n=ix?ix.count:p.count,mapa=new Map(),pos=[],idx=new Uint32Array(n);
@@ -2482,7 +2493,7 @@ async function encastreCurvo(pair,c){
     }
   }catch(err){console.error(err);return status('No se pudo agregar el encaje: falló la operación en la malla ('+err.message+').')}
   // Se cosen las grietas que deja la operación booleana, solo alrededor de los encajes.
-  const caja=new THREE.Box3();for(const x of ok)caja.expandByPoint(x.o.clone().addScaledVector(x.n,-x.hM-1)).expandByPoint(x.o.clone().addScaledVector(x.n,x.hO+1));caja.expandByScalar(rH+1);
+  const caja=new THREE.Box3();for(const x of ok)caja.expandByPoint(x.o.clone().addScaledVector(x.n,(-x.hM-1)/sc)).expandByPoint(x.o.clone().addScaledVector(x.n,(x.hO+1)/sc));caja.expandByScalar((rH+1)/sc);
   status('Revisando la malla del encaje…');
   const malos=gg=>{const q=analyzeMeshGeometry(gg,{tolerance:1e-6,maxTriangles:4000000,degenerateEdges:true});return q.level==='unknown'?Infinity:q.boundary+q.nonManifold+q.winding};
   // Se prueban varias limpiezas y se queda la malla con menos defectos.
@@ -2680,12 +2691,12 @@ async function applyLooseAlignmentPins(pair,c,positionInfo){
   status(`${centers.length} pasador(es) desmontables (Ø${c.diameter.toFixed(2)} × ${c.depth.toFixed(1)} mm) y un alojamiento en cada mitad (Ø${(c.diameter+2*c.clearance).toFixed(2)} mm). Asigna los pasadores a una cama para imprimirlos.`);
 }
 
-$('cutOrientation').onchange=()=>{$('cutAngles').hidden=$('cutOrientation').value!=='inclinado';refreshCutGuide()};
+$('cutOrientation').onchange=()=>{$('cutAngles').hidden=$('cutOrientation').value!=='inclinado';centrarPlano();refreshCutGuide()};
 ['cutPercent','cutAngleX','cutAngleZ'].forEach(id=>$(id).addEventListener('input',refreshCutGuide));
 $('resetView').onclick=fit;$('undoBtn').onclick=undoStep;$('redoBtn').onclick=redoStep;document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redoStep():undoStep()}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();redoStep()}});
 // La comprobación es topológica: no analiza espesor de pared, autointersecciones ni tolerancias.
 let meshQualityLast=[];
-// Tolerancia del revisor relativa al tamaño de la pieza (un modelo puede venir en metros o en milímetros).
+// Tolerancia del revisor relativa al tamaño: en modelos pequeños una tolerancia fija de 1e-6 juntaba vértices distintos y marcaba bordes abiertos falsos.
 function tolRevisor(g){if(!g.boundingBox)g.computeBoundingBox();const d=g.boundingBox.getSize(new THREE.Vector3()).length()||1;return Math.min(1e-6,d*1e-7)}
 function runMeshQuality(){
   const host=$('qualityResults');host.replaceChildren();meshQualityLast=[];
@@ -2745,6 +2756,8 @@ function ventana({titulo,texto,botones}){
   v.append(h,p,fila);fondo.append(v);(document.fullscreenElement||document.body).append(fondo);fila.querySelector('button')?.focus();
   return fondo;
 }
+// Teléfonos y tablets: poca memoria; las tareas pesadas (rellenar con cubitos) pueden cerrar la página.
+function equipoLigero(){const n=navigator,ua=n.userAgent||'';return /Android|iPhone|iPad|iPod|Mobile/i.test(ua)||(/Macintosh/.test(ua)&&n.maxTouchPoints>1)||(Number(n.deviceMemory)>0&&Number(n.deviceMemory)<=4)}
 function revisarPiezas(lista,origen){
   if(enVistaPrevia)return false;
   const malas=[];
@@ -2752,17 +2765,25 @@ function revisarPiezas(lista,origen){
   if(!malas.length)return false;
   const textoDe=({m,q})=>`${m.name}: ${q.boundary} borde(s) abierto(s), ${q.nonManifold} arista(s) compartida(s) por más de dos caras, ${q.winding} cara(s) con orientación invertida.`;
   ventana({titulo:origen==='corte'?'El corte dejó errores en la malla':'Se encontraron errores en la malla',
-    texto:[...malas.map(textoDe),'Puedes repararlos ahora. Si no, la pieza se puede usar igual y el laminador suele corregirlos.'],
+    texto:[...malas.map(textoDe),equipoLigero()?'En este equipo es mejor tocar «Ahora no»: la pieza se puede usar igual y el laminador suele corregir estos errores. Si reparas aquí, se hará la reparación ligera (puede tardar).':'Puedes repararlos ahora. Si no, la pieza se puede usar igual y el laminador suele corregirlos.'],
     botones:[
       {texto:'Reparar malla',accion:async(btn,{fondo,p,fila})=>{
         fila.querySelectorAll('button').forEach(b=>b.disabled=true);
         let guardado=false;const lineas=[];espera(true,'Reparando la malla…');await pintarEspera();
         try{
+        // Una pieza cada vez (la página respira entre una y otra). En teléfonos y tablets no se rellena con
+        // cubitos: gasta demasiada memoria y el navegador cierra la página.
+        const ligero=equipoLigero();
         for(const it of malas){
           if(!meshes.includes(it.m))continue;
+          await new Promise(r=>setTimeout(r,30));
           try{
-            const r=await repararMalla(THREE,it.m.geometry,{rellenar:true,progreso:t=>{p.textContent=`${it.m.name}: ${t}`}});
+            const volAntes=volumenTris(trisDe(it.m));
+            const r=await repararMalla(THREE,it.m.geometry,{rellenar:!ligero,progreso:t=>{p.textContent=`${it.m.name}: ${t}`}});
             const despues=analyzeMeshGeometry(r.geometry,{tolerance:1e-6,maxTriangles:4000000,degenerateEdges:true}),nd=despues.boundary+despues.nonManifold+despues.winding;
+            // La reparación no puede cambiar la forma: si el volumen cambia más de un 5 %, se descarta.
+            const volDespues=volumenTris(trisDe({geometry:r.geometry})),cambio=volAntes>0?Math.abs(volDespues-volAntes)/volAntes:0;
+            if(cambio>.05){r.geometry.dispose();lineas.push(`${it.m.name}: no se reparó, porque la reparación cambiaba su volumen un ${Math.round(cambio*100)} %. La pieza queda como estaba.`);continue}
             if(nd<it.n){if(!guardado){save();guardado=true}it.m.geometry=r.geometry;surfaceSelections.delete(it.m.uuid);lineas.push(`${it.m.name}: ${it.n} problema(s) → ${nd}.`+(r.informe.relleno?.rellenadas?` Se rellenaron por dentro ${r.informe.relleno.rellenadas} parte(s) (cubito de ${+r.informe.relleno.h.toPrecision(2)} mm).`:'')+(despues.nonManifold?` Quedan ${despues.nonManifold} arista(s) compartida(s); el laminador suele resolverlas.`:''))}
             else{r.geometry.dispose();lineas.push(`${it.m.name}: no se pudo mejorar (${it.n} problema(s)).`)}
           }catch(e){console.error(e);lineas.push(`${it.m.name}: no se pudo reparar (${e.message}).`)}
@@ -3277,7 +3298,7 @@ renderer.setAnimationLoop(t=>{const movio=orbit.update();if(!interactuando){let 
   document.addEventListener('bisturi:close-mobile-panels',e=>{if(e.detail?.except!=='cut'&&!sheet.hidden)close()});
   byId('mobileCut').addEventListener('click',open);
   [byId('mobileCloseCut'),byId('mobileCancelCut'),backdrop].forEach(el=>el.addEventListener('click',close));
-  byId('mobileCutOrientation').addEventListener('change',()=>{byId('mobileCutAngles').hidden=byId('mobileCutOrientation').value!=='inclinado'});
+  byId('mobileCutOrientation').addEventListener('change',()=>{byId('mobileCutAngles').hidden=byId('mobileCutOrientation').value!=='inclinado';centrarPlano();refreshCutGuide()});
   const syncMobilePlane=()=>{byId('cutOrientation').value=byId('mobileCutOrientation').value;byId('cutAngles').hidden=byId('cutOrientation').value!=='inclinado';byId('cutPercent').value=byId('mobileCutPercent').value;byId('cutAngleX').value=byId('mobileCutAngleX').value;byId('cutAngleZ').value=byId('mobileCutAngleZ').value;refreshCutGuide()};
   ['mobileCutOrientation','mobileCutPercent','mobileCutAngleX','mobileCutAngleZ'].forEach(id=>byId(id).addEventListener('input',syncMobilePlane));
   byId('mobilePreviewCut').addEventListener('click',()=>{syncMobilePlane();setGuide(!showCutGuide)});
@@ -4722,6 +4743,7 @@ window.bisturi={
  modoUnir(){if(unirModo){salirUnir();status('Bisturí booleano cancelado.')}else entrarUnir()},
  eliminarPieza(){try{eliminarPieza()}catch(e){console.error(e);status('No se pudo eliminar la pieza: '+e.message)}},
  quitarEncastre(){try{quitarEncastre()}catch(e){console.error(e);status('No se pudo quitar el encaje: '+e.message)}},
+ agregarEncastre:()=>agregarEncastre(),
  modelSize(){root.updateMatrixWorld(true);const b=new THREE.Box3().setFromObject(root);return b.isEmpty()?null:b.getSize(new THREE.Vector3());},
  cameraQuaternion(){return camera.quaternion},
  proyectar(x,y,z){root.updateMatrixWorld(true);const v=new THREE.Vector3(x,y,z).applyMatrix4(root.matrixWorld).project(camera),r=renderer.domElement.getBoundingClientRect();return {x:r.left+(v.x+1)/2*r.width,y:r.top+(1-v.y)/2*r.height}},
