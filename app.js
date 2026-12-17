@@ -27,7 +27,7 @@ import {recoverBedLayout,assertBedLayoutRoundTrip} from './bed-project-roundtrip
 import {bedViewTransition,captureBedPlacementState} from './bed-view-switch.js';
 import {sliceMeshByWorldPlane} from './plane-cut.js?v=20261204c';
 import {setupCortePlano} from './corte-plano.js?v=20261204a';
-import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261216l';
+import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261217b';
 import {setupBisturiMagnetico} from './bisturi-magnetico.js?v=20261215b';
 import {setupBisturiCurvo,setupBisturiCuna} from './bisturi-curvo.js?v=20261204a';
 import {setupBisturi} from './bisturi-herramientas.js?v=20261204a';
@@ -1310,7 +1310,7 @@ function download(data,name,mime){return guardarArchivos([{blob:aBlob(data,mime)
 const SIMP_DESDE=Infinity,SIMP_TOLERANCIA=.0005,SIMP_MINIMO=80000;
 let trabajadorSimp=null,simpId=0;
 function simplificarGeometria(geo,objetivo,alAvanzar){
- trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261216l',import.meta.url),{type:'module'});
+ trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261217b',import.meta.url),{type:'module'});
  const id=++simpId,pos=geo.attributes.position,col=geo.attributes.color;
  const P=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){P[3*i]=pos.getX(i);P[3*i+1]=pos.getY(i);P[3*i+2]=pos.getZ(i)}
  let C=null;if(col){C=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){C[3*i]=col.getX(i);C[3*i+1]=col.getY(i);C[3*i+2]=col.getZ(i)}}
@@ -2756,7 +2756,7 @@ function ventana({titulo,texto,botones}){
   v.append(h,p,fila);fondo.append(v);(document.fullscreenElement||document.body).append(fondo);fila.querySelector('button')?.focus();
   return fondo;
 }
-// Teléfonos y tablets: poca memoria; las tareas pesadas (rellenar con cubitos) pueden cerrar la página.
+// Teléfonos y tablets: poca memoria; las tareas pesadas pueden cerrar la página. (Reparar ya no rellena con cubitos en ningún equipo.)
 function equipoLigero(){const n=navigator,ua=n.userAgent||'';return /Android|iPhone|iPad|iPod|Mobile/i.test(ua)||(/Macintosh/.test(ua)&&n.maxTouchPoints>1)||(Number(n.deviceMemory)>0&&Number(n.deviceMemory)<=4)}
 function revisarPiezas(lista,origen){
   if(enVistaPrevia)return false;
@@ -2771,15 +2771,13 @@ function revisarPiezas(lista,origen){
         fila.querySelectorAll('button').forEach(b=>b.disabled=true);
         let guardado=false;const lineas=[];espera(true,'Reparando la malla…');await pintarEspera();
         try{
-        // Una pieza cada vez (la página respira entre una y otra). En teléfonos y tablets no se rellena con
-        // cubitos: gasta demasiada memoria y el navegador cierra la página.
-        const ligero=equipoLigero();
+        // Una pieza cada vez; sin rellenar con cubitos (gastan mucha memoria y pueden deformar la pieza).
         for(const it of malas){
           if(!meshes.includes(it.m))continue;
           await new Promise(r=>setTimeout(r,30));
           try{
             const volAntes=volumenTris(trisDe(it.m));
-            const r=await repararMalla(THREE,it.m.geometry,{rellenar:!ligero,progreso:t=>{p.textContent=`${it.m.name}: ${t}`}});
+            const r=await repararMalla(THREE,it.m.geometry,{rellenar:false,progreso:t=>{p.textContent=`${it.m.name}: ${t}`}});
             const despues=analyzeMeshGeometry(r.geometry,{tolerance:1e-6,maxTriangles:4000000,degenerateEdges:true}),nd=despues.boundary+despues.nonManifold+despues.winding;
             // La reparación no puede cambiar la forma: si el volumen cambia más de un 5 %, se descarta.
             const volDespues=volumenTris(trisDe({geometry:r.geometry})),cambio=volAntes>0?Math.abs(volDespues-volAntes)/volAntes:0;
@@ -2837,7 +2835,7 @@ async function previewRepair(){
       const antes=analyzeMeshGeometry(m.geometry,{tolerance:1e-6,maxTriangles:4000000,degenerateEdges:true});
       if(antes.level!=='unknown'&&!antes.boundary&&!antes.nonManifold&&!antes.winding&&!antes.degenerate&&!antes.invalid){lineas.push(`${m.name}: ya estaba bien.`);continue}
       const prefijo=lista.length>1?`Pieza ${i+1} de ${lista.length}: `:'';
-      const r=await repararMalla(THREE,m.geometry,{rellenar:true,progreso:t=>{panel.textContent=prefijo+t;status('Reparando: '+t)}});
+      const r=await repararMalla(THREE,m.geometry,{rellenar:false,progreso:t=>{panel.textContent=prefijo+t;status('Reparando: '+t)}});
       const despues=analyzeMeshGeometry(r.geometry,{tolerance:1e-6,maxTriangles:4000000,degenerateEdges:true});
       const fallos=q=>q.level==='unknown'?null:q.boundary+q.nonManifold+q.winding;
       const fa=fallos(antes),fd=fallos(despues);

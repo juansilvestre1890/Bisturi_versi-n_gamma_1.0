@@ -518,7 +518,7 @@ export function cortePlanoLocal(malla, mask, col, L, { tol = .12, flexible = fal
   return { piezas: out, metodo: optimizado ? 'plano optimizado' : 'plano local', planos: planos.length, error };
 }
 
-export async function separar(m, etiquetas, mat, { progreso = () => {}, profundidades = null, comprobar = null, cuna = null } = {}) {
+export async function separar(m, etiquetas, mat, { progreso = () => {}, profundidades = null, comprobar = null, cuna = null, encaje = null } = {}) {
   const nf = m.tri.length / 3, col = new Int16Array(nf);
   for (let f = 0; f < nf; f++) col[f] = etiquetas[f] * 64 + (mat[f] & 63);
   const usadas = [...new Set(etiquetas)];
@@ -530,6 +530,22 @@ export async function separar(m, etiquetas, mat, { progreso = () => {}, profundi
   for (let f = 0; f < nf; f++) grupos[comp.id[f]].push(f);
   let cola = grupos.map(caras => ({ malla: extraer(m.pos, m.tri, caras), col: Int16Array.from(caras, f => col[f]) }));
   const salida = new Map(); const meter = (e, x) => { let l = salida.get(e); if (!l) salida.set(e, l = []); l.push(x); };
+  // Encajado por dentro (zapatos…): antes que nada, sobre el modelo aún cerrado. La pieza de abajo que abraza
+  // a la de arriba sale maciza con un hueco, y la de arriba lleva un tapón que entra en él. Si no se puede, nada cambia.
+  if (globalThis.__dbgV) console.log('encaje: opciones', JSON.stringify(encaje), 'partes', cola.length);
+  if (encaje) {
+    for (let i = 0; i < cola.length; i++) {
+      if (globalThis.__dbgV) console.log('encaje: parte', i, cola[i].malla.tri.length / 3, JSON.stringify(analizar(cola[i].malla)).slice(0, 150));
+      const p = cola[i]; if (p.malla.tri.length < 3000 || !analizar(p.malla).cerrada) continue;
+      const nm = await manifoldParaCortes(); if (!nm) break;
+      let res = null;
+      try { const E = await import('./encajar.js?v=20261217a'); res = await E.encajadosPrevios(nm, p.malla, p.col, { ...encaje, saltar: profundidades, progreso }); }
+      catch (e) { if (globalThis.__dbgV) console.log('encaje falló', e.message); res = null; }
+      if (!res?.piezas.length) continue;
+      for (const q of res.piezas) meter(q.etiqueta, { malla: q.malla, col: q.col });
+      cola[i] = { malla: res.malla, col: res.col };
+    }
+  }
   // Islas (ojos, botones…): antes que nada, sobre el modelo aún intacto (Manifold necesita una malla
   // cerrada), cada zona rodeada por otra sale como un botón con cuenco. Las que no encajan siguen como siempre.
   for (const L of [...usadas, ultima]) {
@@ -699,7 +715,10 @@ export function setupSeparacionInteligente(ctx) {
     let t = null; if (t0) { t0.updateWorldMatrix(true, false); t = new THREE.Mesh(t0.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })); t.matrixWorld.copy(t0.matrixWorld); t.matrixAutoUpdate = false; }
     return {
       cuna: ctx.cortarConCuna,
-      profundidades: estado?.prof,
+      // Sin profundidad por color: cada color sale como una pieza completa (la profundidad se quitó de la barra).
+      profundidades: null,
+      // Encajado por dentro: holgura y pared según los ajustes de la app (holgura de los pasadores y boquilla).
+      encaje: (() => { const boq = Number(document.getElementById('nozzle')?.value) || .4, h = Number(document.getElementById('pegClearance')?.value); return { holgura: h > 0 ? h : .2, pared: Math.max(1.2, 3 * boq) }; })(),
       // ¿Cabe la profundidad? Un rayo hacia dentro no debe salir por el otro lado de la figura.
       comprobar: t ? (p, n, D) => { o.set(p[0] - n[0] * eps, p[1] - n[1] * eps, p[2] - n[2] * eps); d.set(-n[0], -n[1], -n[2]); ray.set(o, d); ray.near = 0; ray.far = D * 1.02; return !ray.intersectObject(t, false).length; } : null
     };
@@ -716,6 +735,7 @@ export function setupSeparacionInteligente(ctx) {
     return 'entera';
   }
   function mostrarProfundidad() {
+    barraProf.hidden = true; return; // la barra de profundidad ya no se usa: cada color es una pieza completa
     const i = estado?.activa;
     const tipo = estado && i !== null && i >= 0 ? tipoDe(i) : null;
     // Solo las zonas pintadas sobre la figura tienen profundidad; la base y las partes sueltas no.
