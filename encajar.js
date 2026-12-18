@@ -30,7 +30,7 @@ function planoPuntos(P, vs) {
 // (un zapato: abajo y abierto arriba). Devuelve [{B, c, n, r, vs, colB, colA}].
 // Etiquetas sin motas: las manchitas sueltas de un color dentro de otro (ruido de la pintura automática)
 // pasan al color que las rodea. Sólo para decidir; los colores reales no se tocan.
-function sinMotas(m, col, G) {
+export function sinMotas(m, col, G) {
   const P = m.pos, T = m.tri, nf = T.length / 3, L = Int32Array.from(col, etq);
   for (let pasada = 0; pasada < 3; pasada++) {
     const id = new Int32Array(nf).fill(-1), comps = [];
