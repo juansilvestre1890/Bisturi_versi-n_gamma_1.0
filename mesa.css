@@ -473,3 +473,9 @@ body.demo-oculta #separador{display:none!important}
 .ventana-tam{display:flex;align-items:center;gap:10px;margin:6px 0 4px;font-weight:800;font-size:15px}
 .ventana-tam input{width:120px;margin:0;padding:10px 12px;font-size:18px;font-weight:800;border-radius:10px;border:1px solid #6fe3ff;background:#071631;color:#eaf4ff}
 .ventana-tam-info{min-height:1.3em;margin:4px 0 0;font-size:14px;color:#9fd8ff}
+/* v205: ajustes del corte en la barra de Separación inteligente */
+.si-ajustes{display:block;font-size:13px}
+.si-ajustes>summary{cursor:pointer;font-weight:800;padding:4px 2px;list-style:revert}
+.si-ajustes label{display:flex;align-items:center;gap:6px;margin:4px 0;font-weight:700}
+.si-ajustes input[type=checkbox]{width:18px;height:18px;flex:none}
+.si-ajustes input[type=number]{width:70px}
