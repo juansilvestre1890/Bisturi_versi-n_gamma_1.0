@@ -198,7 +198,7 @@ function montar() {
   // Barra superior / inicio.
   $('inicioVolver').onclick = mostrarMesa;
   $('inicioNuevo').onclick = () => { mostrarMesa(); if (api()?.modelLoaded) $('newBtn').click(); };
-  $('inicioAbrir').onclick = () => $('file').click();
+  if ($('inicioAbrir')) $('inicioAbrir').onclick = () => $('file').click();
   // En algunas tabletas y vistas dentro de otras apps, el selector de archivos solo se abre si el dedo toca
   // directamente un <input type="file">. Por eso cada botón «Abrir» lleva encima un selector invisible;
   // lo elegido se pasa al selector principal como si se hubiera usado ese.
@@ -335,9 +335,13 @@ function montar() {
   // En pantalla completa la barra de iconos pasa dentro de la vista (y vuelve a su sitio al salir).
   const barraV = document.querySelector('.barra-vertical'), sitioBarra = document.createComment('barra');
   barraV.before(sitioBarra);
+  // También la barra «Vista» y la ventana de las piezas se quedan a la vista en pantalla completa.
+  const barraVistas = document.querySelector('.vistas'), sitioVistas = document.createComment('vistas');
+  const tarjetaPiezas = document.querySelector('.piezas-tarjeta'), sitioPiezas = document.createComment('piezas');
+  barraVistas?.before(sitioVistas); tarjetaPiezas?.before(sitioPiezas);
   document.addEventListener('fullscreenchange', () => {
-    if (document.fullscreenElement === $('escenaVista')) $('escenaVista').append(barraV);
-    else { sitioBarra.after(barraV); document.querySelectorAll('[data-cajon-rapido].activo').forEach(x => x.classList.remove('activo')); }
+    if (document.fullscreenElement === $('escenaVista')) { $('escenaVista').append(barraV); if (barraVistas) $('escenaVista').append(barraVistas); if (tarjetaPiezas) $('escenaVista').append(tarjetaPiezas); }
+    else { sitioBarra.after(barraV); if (barraVistas) sitioVistas.after(barraVistas); if (tarjetaPiezas) sitioPiezas.after(tarjetaPiezas); document.querySelectorAll('[data-cajon-rapido].activo').forEach(x => x.classList.remove('activo')); }
     window.dispatchEvent(new Event('resize'));
   });
 

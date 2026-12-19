@@ -522,7 +522,7 @@ function equipoLigeroSep() {
   try { const ua = navigator.userAgent || ''; return /Android|iPhone|iPad|Mobile/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) || (navigator.deviceMemory && navigator.deviceMemory <= 4); } catch (e) { return false; }
 }
 
-export async function separar(m, etiquetas, mat, { progreso = () => {}, profundidades = null, comprobar = null, cuna = null, encaje = null, cascaras = null, particion = true, unirDetalles = false, ajustarBordes = false, capas = null, capa = .75, planos = false, montaje = false } = {}) {
+export async function separar(m, etiquetas, mat, { progreso = () => {}, profundidades = null, comprobar = null, cuna = null, encaje = null, cascaras = null, particion = true, unirDetalles = false, ajustarBordes = false, capas = null, capa = .75, planos = false, montaje = false, cortesRectos = false } = {}) {
   const nf = m.tri.length / 3, col = new Int16Array(nf);
   separar.notas = null;
   // Reglas aprendidas de Tencent, antes de cortar (cada una se puede apagar en el panel):
@@ -602,8 +602,8 @@ export async function separar(m, etiquetas, mat, { progreso = () => {}, profundi
       if (p.malla.tri.length < 300 || new Set(Array.from(p.col, c => (c / 64) | 0)).size < 2 || !analizar(p.malla).cerrada) continue;
       const nm = await manifoldParaCortes(); if (!nm) break;
       let res = null;
-      try { const Pa = await import('./particion.js?v=20261218b'); res = await Pa.particionPorColor(nm, p.malla, p.col, { ...(encaje || {}), ligero: equipoLigeroSep(), progreso, detalles: capas || new Set(), capa, planos }); }
-      catch (e) { res = { motivo: e.message }; }
+      try { const Pa = await import('./particion.js?v=20261219a'); res = await Pa.particionPorColor(nm, p.malla, p.col, { ...(encaje || {}), ligero: equipoLigeroSep(), progreso, detalles: capas || new Set(), capa, planos, cortesRectos }); }
+      catch (e) { res = { motivo: e.message }; if (globalThis.__dbgV) console.log(e.stack); }
       if (globalThis.__dbgV) console.log('partición', res.piezas ? `hecha: ${res.piezas.length} piezas, rejilla ${res.paso.toFixed(2)} mm` : 'no: ' + res.motivo);
       if (!res.piezas) continue;
       for (const q of res.piezas) meter(q.etiqueta, { malla: q.malla, col: q.col });
@@ -745,6 +745,7 @@ export function setupSeparacionInteligente(ctx) {
       <label title="Estetoscopio, motas y otros detalles diminutos se unen al color vecino que los rodea (como hace Tencent). Los ojos y las bandas como el calcetín siguen siendo piezas."><input type="checkbox" data-aj="unirDetalles" checked> Unir detalles pequeños a su vecino</label>
       <label title="Cada borde entre dos colores se mueve (unos mm como mucho) al surco o pliegue más cercano, donde la costura no se nota"><input type="checkbox" data-aj="ajustarBordes" checked> Llevar los bordes a los surcos</label>
       <label title="Donde el borde entre dos colores es plano (cuello, dobladillo del pantalón), la unión de dentro se hace con ese plano"><input type="checkbox" data-aj="planos" checked> Planos en las uniones planas</label>
+      <label title="Experimental. Las uniones de dentro salen planas (la bata con su borde colgando y el pantalón plano arriba; solapa y cuello como piezas de fondo plano; pelo y cara con un plano) y las costuras más lisas. Tarda un poco más."><input type="checkbox" data-aj="cortesRectos"> Cortes rectos (experimental)</label>
       <label title="Al terminar, revisa si cada pieza sale de su vecina sin trabarse y avisa de las que habrá que pegar"><input type="checkbox" data-aj="montaje" checked> Revisar el montaje</label>
       <label title="Espacio entre piezas vecinas. 0,15–0,25 mm para encajar a mano; más si tu impresora aprieta">Holgura entre piezas <input type="number" data-aj="holgura" min="0.05" max="0.6" step="0.05" value="0.2" inputmode="decimal"> mm</label>
     </details>`;

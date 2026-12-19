@@ -479,3 +479,8 @@ body.demo-oculta #separador{display:none!important}
 .si-ajustes label{display:flex;align-items:center;gap:6px;margin:4px 0;font-weight:700}
 .si-ajustes input[type=checkbox]{width:18px;height:18px;flex:none}
 .si-ajustes input[type=number]{width:70px}
+/* v206: en pantalla completa, la barra «Vista» abajo y la ventana de piezas a la derecha, flotando sobre la vista. */
+.escena-vista:fullscreen>.vistas{position:absolute;z-index:8;left:50%;transform:translateX(-50%);bottom:10px;max-width:calc(100% - 24px)}
+.escena-vista:fullscreen>.piezas-tarjeta{position:absolute;z-index:8;right:12px;top:64px;width:min(300px,38%);max-height:calc(100% - 190px);overflow:auto}
+.escena-vista:fullscreen .separador{bottom:104px}
+.vistas #vEncuadrar .ico-img{margin:0 auto}
