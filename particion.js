@@ -11,6 +11,7 @@
 // Si algo falla devuelve { motivo } y la separación sigue con el método de antes.
 import { topologia } from './nucleo-malla.js?v=2.12';
 import { sinMotas } from './encajar.js?v=20261217b';
+import { alisarCostura } from './costura-final.js?v=20261219a';
 
 const INF = 1e20;
 const etq = c => (c / 64) | 0;
@@ -70,7 +71,7 @@ function edt1d(f, n, d, v, z) {
   k = 0; for (let q = 0; q < n; q++) { while (z[k + 1] < q) k++; const r = q - v[k]; d[q] = r * r + f[v[k]]; }
 }
 
-export async function particionPorColor(nm, m, col, { holgura = .2, pared = 1.2, ligero = false, progreso = () => {}, paso = 0, detalles = new Set(), capa = .7, sigma = globalThis.__sigma ?? 6, planos = false, unionLimpia = globalThis.__unionLimpia ?? false, cortesRectos: cr = false } = {}) {
+export async function particionPorColor(nm, m, col, { lamina = null, holgura = .2, pared = 1.2, ligero = false, progreso = () => {}, paso = 0, detalles = new Set(), capa = .7, sigma = globalThis.__sigma ?? 6, planos = false, unionLimpia = globalThis.__unionLimpia ?? false, cortesRectos: cr = false, costuraLimpia = globalThis.__costuraLimpia ?? false , bolsillo = globalThis.__bolsillo} = {}) {
   // «Cortes rectos» (opción del panel): activa a la vez el plano completo con falda (bata/pantalón), la unión limpia
   // (pelo/cara), las incrustaciones de caras planas (solapa, cuello en V) y el pulido de costuras.
   cr = cr || !!globalThis.__cortesRectos; unionLimpia = unionLimpia || cr;
@@ -85,6 +86,7 @@ export async function particionPorColor(nm, m, col, { holgura = .2, pared = 1.2,
   // 1. Colores limpios y bordes sin dientes.
   const Lm = sinMotas(m, col, G); suavizarBordes(m, Lm, G, 3);
   suavizarAnillo(m, Lm, globalThis.__anillo ?? 6, globalThis.__anilloUmbral ?? .55);
+  if (globalThis.__volcar) globalThis.__volcar('entrada', { P, T: m.tri, col, Lm: Lm.slice() });
   const etiquetas = [...new Set(Lm)].sort((a, b) => a - b), NL = etiquetas.length;
   if (NL < 2) return { motivo: 'un solo color' };
   if (NL > 250) return { motivo: 'demasiados colores' };
@@ -259,6 +261,7 @@ export async function particionPorColor(nm, m, col, { holgura = .2, pared = 1.2,
   // los triángulos (dientes). Se suaviza un indicador por vértice de cada color en una banda alrededor del
   // borde y, en los triángulos del borde, cada punto de muestreo es del color con más peso interpolado. Así
   // la línea de costura sobre la piel es la curva de nivel 0,5 de una función lisa, no un zigzag de aristas.
+  let bolQ = null, bolD = null; // (bolsillos 'n': nodos con distancia exacta, ver más abajo)
   const pasB = BORDE_LISO; let bordeF = null, bordeCand = null, uB = null, idB = null;
   if (pasB > 0) {
     const nV = P.length / 3, ini = new Uint32Array(nV + 1); for (let i = 0; i < T.length; i++) ini[T[i] + 1] += 2;
@@ -322,6 +325,7 @@ export async function particionPorColor(nm, m, col, { holgura = .2, pared = 1.2,
     for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) { for (let j = 0; j < ny; j++) fb[j] = A[id3(i, j, k)]; edt1d(fb, ny, db, vb, zb); for (let j = 0; j < ny; j++) A[id3(i, j, k)] = db[j]; }
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { for (let k = 0; k < nz; k++) fb[k] = A[id3(i, j, k)]; edt1d(fb, nz, db, vb, zb); for (let k = 0; k < nz; k++) A[id3(i, j, k)] = db[k]; }
     for (let i = 0; i < N; i++) A[i] = A[i] < INF ? Math.sqrt(A[i]) * H : 1e9;
+    if (bolQ) for (let t = 0; t < bolQ.length; t++) { const d = bolD[t * NL + l]; if (d >= 0) A[bolQ[t]] = d; } // bolsillos: distancia exacta en la banda
   };
   const A2 = new Float32Array(N);
   const distancia2 = l => { const guarda = A.slice(); distancia(l); A2.set(A); A.set(guarda); };
@@ -357,6 +361,97 @@ export async function particionPorColor(nm, m, col, { holgura = .2, pared = 1.2,
     for (const [key, l] of cortes) { l.sort((p, q) => p - q); const j = key % ny, k = (key / ny) | 0; for (let t = 0; t + 1 < l.length; t += 2) { const i0 = Math.ceil((l[t] - o[0]) / H), i1 = Math.floor((l[t + 1] - o[0]) / H); for (let i = i0; i <= i1; i++) dentro[id3(i, j, k)] = 1; } }
   }
   dbg('dentro/fuera');
+  // ── Bolsillos y pliegues (globalThis.__bolsillo) ───────────────────────────────────────────────────────────────
+  // Donde dos colores se tocan en un pliegue o un rincón (brazo bajo el puño de la manga, mano que agarra el rollo,
+  // patilla bajo la gorra, cuello…) el hueco o el rincón es más estrecho que la rejilla (0,6 mm): la distancia de la
+  // rejilla (muestras de la piel redondeadas al nodo + EDT) tiene errores de 0,1–0,3 mm y la superficie de unión, casi
+  // tangente a las pieles, corta la piel en dientes y parches. Arreglo, por partes (letras de __bolsillo):
+  //   'n' = NODOS: en una banda junto a las costuras (nodos con dos colores a < __bolR mm) la distancia a cada color
+  //         se calcula EXACTA (a los triángulos), no con la EDT de la rejilla.
+  //   'p' = PROYECCIÓN: después de marchar y alisar, los vértices de la superficie de unión que están cerca de las dos
+  //         pieles se llevan (Newton) a la superficie EXACTA f = (dOtro − dPropia)/|∇| = ±holgura/2 (bisectriz de las
+  //         dos pieles desplazada la mitad de la holgura), evaluada con los triángulos de verdad, no con la rejilla.
+  //   's' = SUBDIVISIÓN: antes de proyectar, los triángulos de esa banda se parten (1→4, sin grietas) para que la
+  //         superficie exacta se siga con más detalle (aristas de ~0,15 mm junto a la costura).
+  // Valor por defecto propuesto: 'nps'. Sin el indicador no cambia nada.
+  // (con «Cortes rectos» / unión limpia no se usa: allí las costuras son cintas/planos lisos, no la bisectriz;
+  //  globalThis.__bolsilloCR = true lo fuerza igualmente)
+  const BOL = (() => { const v = bolsillo; if (!v) return ''; if ((cr || unionLimpia) && !globalThis.__bolsilloCR) return ''; return v === true ? 'nps' : String(v); })();
+  const bolN = BOL.includes('n') && !bordeF, bolP = BOL.includes('p'), bolS = BOL.includes('s');
+  const bolR = globalThis.__bolR ?? Math.max(1.0, 1.6 * H); // banda (mm): las dos pieles a menos de esto
+  const bolEst = { q: 0, tt: 0, nodos: 0, tNodos: 0, movidos: 0, vueltos: 0, sub: 0, tProy: 0 };
+  let exactoQ = null;
+  if (bolN || bolP) {
+    // índice de TODAS las caras (CSR sobre una rejilla de celdas de 1 mm)
+    const cs = globalThis.__bolCelda ?? .4, c0 = mn.map(v => v - 2), ncx = Math.ceil((mx[0] - c0[0]) / cs) + 3, ncy = Math.ceil((mx[1] - c0[1]) / cs) + 3, ncz = Math.ceil((mx[2] - c0[2]) / cs) + 3;
+    const cnt = new Uint32Array(ncx * ncy * ncz + 1), bb = new Int32Array(6 * nf);
+    for (let f = 0; f < nf; f++) {
+      let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+      for (let j = 0; j < 3; j++) { const v = 3 * T[3 * f + j]; if (P[v] < x0) x0 = P[v]; if (P[v] > x1) x1 = P[v]; if (P[v + 1] < y0) y0 = P[v + 1]; if (P[v + 1] > y1) y1 = P[v + 1]; if (P[v + 2] < z0) z0 = P[v + 2]; if (P[v + 2] > z1) z1 = P[v + 2]; }
+      const b = 6 * f; bb[b] = Math.floor((x0 - c0[0]) / cs); bb[b + 1] = Math.floor((x1 - c0[0]) / cs); bb[b + 2] = Math.floor((y0 - c0[1]) / cs); bb[b + 3] = Math.floor((y1 - c0[1]) / cs); bb[b + 4] = Math.floor((z0 - c0[2]) / cs); bb[b + 5] = Math.floor((z1 - c0[2]) / cs);
+      for (let a = bb[b]; a <= bb[b + 1]; a++) for (let bq = bb[b + 2]; bq <= bb[b + 3]; bq++) for (let c = bb[b + 4]; c <= bb[b + 5]; c++) cnt[a + ncx * (bq + ncy * c) + 1]++;
+    }
+    for (let i = 0; i < cnt.length - 1; i++) cnt[i + 1] += cnt[i];
+    const lst = new Uint32Array(cnt[cnt.length - 1]), fill = cnt.slice(0, cnt.length - 1);
+    for (let f = 0; f < nf; f++) { const b = 6 * f; for (let a = bb[b]; a <= bb[b + 1]; a++) for (let bq = bb[b + 2]; bq <= bb[b + 3]; bq++) for (let c = bb[b + 4]; c <= bb[b + 5]; c++) lst[fill[a + ncx * (bq + ncy * c)]++] = f; }
+    const marca = new Uint32Array(nf); let ronda = 0;
+    // esfera de cada cara (centro + radio) para descartar rápido las que no pueden mejorar
+    const esf = new Float32Array(4 * nf);
+    for (let f = 0; f < nf; f++) { const ia = 3 * T[3 * f], ib = 3 * T[3 * f + 1], ic = 3 * T[3 * f + 2]; const cx2 = (P[ia] + P[ib] + P[ic]) / 3, cy2 = (P[ia + 1] + P[ib + 1] + P[ic + 1]) / 3, cz2 = (P[ia + 2] + P[ib + 2] + P[ic + 2]) / 3; esf[4 * f] = cx2; esf[4 * f + 1] = cy2; esf[4 * f + 2] = cz2; esf[4 * f + 3] = Math.max(Math.hypot(P[ia] - cx2, P[ia + 1] - cy2, P[ia + 2] - cz2), Math.hypot(P[ib] - cx2, P[ib + 1] - cy2, P[ib + 2] - cz2), Math.hypot(P[ic] - cx2, P[ic + 1] - cy2, P[ic + 2] - cz2)) + 1e-4; }
+    // exactoQ(px,py,pz,R,dl,ql): dl[l] = distancia exacta a la piel del color l (Infinity si > R), ql[3l..] = su punto
+    exactoQ = (px, py, pz, R, dl, ql) => {
+      dl.fill(Infinity); ronda++; bolEst.q++;
+      const a0 = Math.max(0, Math.floor((px - R - c0[0]) / cs)), a1 = Math.min(ncx - 1, Math.floor((px + R - c0[0]) / cs)), b0 = Math.max(0, Math.floor((py - R - c0[1]) / cs)), b1 = Math.min(ncy - 1, Math.floor((py + R - c0[1]) / cs)), e0 = Math.max(0, Math.floor((pz - R - c0[2]) / cs)), e1 = Math.min(ncz - 1, Math.floor((pz + R - c0[2]) / cs));
+      for (let c = e0; c <= e1; c++) for (let b = b0; b <= b1; b++) for (let a = a0; a <= a1; a++) {
+        const k = a + ncx * (b + ncy * c);
+        for (let t = cnt[k]; t < cnt[k + 1]; t++) {
+          const f = lst[t]; if (marca[f] === ronda) continue; marca[f] = ronda;
+          { const ex = px - esf[4 * f], ey = py - esf[4 * f + 1], ez = pz - esf[4 * f + 2], dc = Math.sqrt(ex * ex + ey * ey + ez * ez) - esf[4 * f + 3]; if (dc > R || dc >= dl[lab[f]]) continue; }
+          bolEst.tt++;
+          const ia = 3 * T[3 * f], ib = 3 * T[3 * f + 1], ic = 3 * T[3 * f + 2];
+          const abx = P[ib] - P[ia], aby = P[ib + 1] - P[ia + 1], abz = P[ib + 2] - P[ia + 2], acx = P[ic] - P[ia], acy = P[ic + 1] - P[ia + 1], acz = P[ic + 2] - P[ia + 2];
+          const apx = px - P[ia], apy = py - P[ia + 1], apz = pz - P[ia + 2], d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz; let v = 0, w = 0;
+          if (d1 <= 0 && d2 <= 0) { v = 0; w = 0; }
+          else {
+            const bpx = px - P[ib], bpy = py - P[ib + 1], bpz = pz - P[ib + 2], d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz;
+            const cpx = px - P[ic], cpy = py - P[ic + 1], cpz = pz - P[ic + 2], d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz;
+            const vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4;
+            if (d3 >= 0 && d4 <= d3) { v = 1; w = 0; }
+            else if (d6 >= 0 && d5 <= d6) { v = 0; w = 1; }
+            else if (vc <= 0 && d1 >= 0 && d3 <= 0) { v = d1 / (d1 - d3); w = 0; }
+            else if (vb <= 0 && d2 >= 0 && d6 <= 0) { v = 0; w = d2 / (d2 - d6); }
+            else if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) { w = (d4 - d3) / ((d4 - d3) + (d5 - d6)); v = 1 - w; }
+            else { const dn = 1 / (va + vb + vc); v = vb * dn; w = vc * dn; }
+          }
+          const qx = P[ia] + abx * v + acx * w, qy = P[ia + 1] + aby * v + acy * w, qz = P[ia + 2] + abz * v + acz * w, d = Math.hypot(px - qx, py - qy, pz - qz), l = lab[f];
+          if (d < dl[l] && d <= R) { dl[l] = d; if (ql) { ql[3 * l] = qx; ql[3 * l + 1] = qy; ql[3 * l + 2] = qz; } }
+        }
+      }
+    };
+  }
+  // 'n': banda de nodos con dos colores cerca → distancias exactas (se guardan para «distancia(l)»)
+  if (bolN) {
+    const t0n = performance.now(), Rq = globalThis.__bolRq ?? bolR, lista = [];
+    for (let q = 0; q < N; q++) if (best2[q] < bolR) lista.push(q);
+    bolQ = Int32Array.from(lista); bolD = new Float32Array(lista.length * NL);
+    const dl = new Float64Array(NL);
+    for (let t = 0; t < bolQ.length; t++) {
+      const q = bolQ[t], px = o[0] + (q % nx) * H, py = o[1] + (((q / nx) | 0) % ny) * H, pz = o[2] + ((q / sXY) | 0) * H;
+      exactoQ(px, py, pz, Rq, dl, null);
+      let b1 = 1e9, b2 = 1e9, L1 = lab1[q], n1 = 1e9, n2 = 1e9, N1 = l1n[q];
+      for (let l = 0; l < NL; l++) {
+        // fuera del radio: la exacta es > Rq; para elegir el más cercano vale Rq y en «distancia(l)» se deja la de la rejilla
+        const d = dl[l] < Infinity ? dl[l] : Rq; bolD[t * NL + l] = dl[l] < Infinity ? d : -1;
+        if (d < b1) { b2 = b1; b1 = d; L1 = l; } else if (d < b2) b2 = d;
+        if (!esDet[l] && !esInc(l)) { if (d < n1) { n2 = n1; n1 = d; N1 = l; } else if (d < n2) n2 = d; }
+      }
+      best1[q] = b1; best2[q] = b2; lab1[q] = L1;
+      if (hayExc) { b1n[q] = n1; b2n[q] = n2; l1n[q] = N1; if (hayDet) { let dd = 1e9; for (let l = 0; l < NL; l++) if (esDet[l]) dd = Math.min(dd, bolD[t * NL + l] >= 0 ? bolD[t * NL + l] : Math.max(Rq, dDet[q])); dDet[q] = dd; } }
+      if ((t & 8191) === 8191) await espera();
+    }
+    bolEst.nodos = bolQ.length; bolEst.tNodos = (performance.now() - t0n) / 1000;
+    dbg(`bolsillos: ${bolQ.length} nodos con distancia exacta`);
+  }
   // Punto más cercano EXACTO de la piel de un color (índice espacial por color, se construye al pedirlo).
   const pielHash = new Map();
   const cercanoPiel = l => { // devuelve f(px,py,pz,rmax) → [qx,qy,qz,d] (punto más cercano de la piel del color l)
@@ -406,7 +501,11 @@ export async function particionPorColor(nm, m, col, { holgura = .2, pared = 1.2,
   // el sólido con una superficie lisa, la costura que queda en la piel es una curva lisa.
   let cosI = null, cosSd = null, cosW = null, cosBis = null, cosGd = null; const costuras = [];
   // Pulido de la superficie de unión (globalThis.__pulir; por defecto activo con __cortesRectos): ver «proyectar».
-  const pulirOn = !!(globalThis.__pulir ?? cortesRectos);
+  // «Costura limpia» (globalThis.__costuraLimpia o la opción costuraLimpia; también sin «Cortes rectos»): el pulido de
+  // la superficie de unión se hace en TODAS las regiones (no solo bata/pantalón) y, al final, la costura de cada pieza
+  // se alisa como curva sobre la piel (costura-final.js). Ver INFORME de inv_dientes/costura.
+  const LIMPIA = !!costuraLimpia;
+  const pulirOn = !!(globalThis.__pulir ?? (cortesRectos || LIMPIA)), pulirTodos = !!(globalThis.__pulirTodos ?? LIMPIA);
   if (globalThis.__costuraLisa ?? cortesRectos) {
     const sig = globalThis.__costuraSigma ?? 1.2, paso2 = .25, R1 = (globalThis.__costuraR1 ?? 1.2), R2 = (globalThis.__costuraR2 ?? 2.4);
     const excl = new Set((globalThis.__costuraExcluir ?? []).map(String));
@@ -420,6 +519,8 @@ export async function particionPorColor(nm, m, col, { holgura = .2, pared = 1.2,
       const k = a * 256 + b; let L = bordes.get(k); if (!L) bordes.set(k, L = []); L.push(T[h], T[3 * f + ((h % 3) + 1) % 3], f, q);
     }
     const cen = f => [0, 1, 2].map(k => (P[3 * T[3 * f] + k] + P[3 * T[3 * f + 1] + k] + P[3 * T[3 * f + 2] + k]) / 3);
+    const norF = f => { const a = 3 * T[3 * f], b = 3 * T[3 * f + 1], c = 3 * T[3 * f + 2]; const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], wx = P[c] - P[a], wy = P[c + 1] - P[a + 1], wz = P[c + 2] - P[a + 2]; const n = [uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx], l = Math.hypot(...n) || 1; return n.map(x => x / l); };
+    const cosDirBis = !!globalThis.__costuraDir; // (__costuraDir: plano de la cinta = tangente + bisectriz hacia dentro)
     for (const [k, L] of bordes) {
       const a = (k / 256) | 0, b = k % 256;
       const pl = listaPlanos.find(x => !x.completo && ((x.a === a && x.b === b) || (x.a === b && x.b === a)));
@@ -427,7 +528,17 @@ export async function particionPorColor(nm, m, col, { holgura = .2, pared = 1.2,
       const ady = new Map(), dirE = new Map();
       for (let i = 0; i < L.length; i += 4) {
         const u = L[i], v = L[i + 1]; for (const [x, y] of [[u, v], [v, u]]) { let l = ady.get(x); if (!l) ady.set(x, l = []); l.push(y); }
-        const ca = cen(L[i + 2]), cb = cen(L[i + 3]); dirE.set(Math.min(u, v) + ',' + Math.max(u, v), [ca[0] - cb[0], ca[1] - cb[1], ca[2] - cb[2]]);
+        const ca = cen(L[i + 2]), cb = cen(L[i + 3]);
+        if (cosDirBis) { // dirección robusta: ta, tb = direcciones unitarias en cada cara, perpendiculares a la arista y alejándose de ella
+          const ex = P[3 * v] - P[3 * u], ey = P[3 * v + 1] - P[3 * u + 1], ez = P[3 * v + 2] - P[3 * u + 2], el = Math.hypot(ex, ey, ez) || 1, e = [ex / el, ey / el, ez / el];
+          const mid = [(P[3 * u] + P[3 * v]) / 2, (P[3 * u + 1] + P[3 * v + 1]) / 2, (P[3 * u + 2] + P[3 * v + 2]) / 2];
+          const tdir = c => { const w = [c[0] - mid[0], c[1] - mid[1], c[2] - mid[2]], d = w[0] * e[0] + w[1] * e[1] + w[2] * e[2]; const t = [w[0] - d * e[0], w[1] - d * e[1], w[2] - d * e[2]], l = Math.hypot(...t) || 1; return t.map(x => x / l); };
+          const ta = tdir(ca), tb = tdir(cb), na = norF(L[i + 2]), nb = norF(L[i + 3]);
+          // hacia dentro del material por la bisectriz de la cuña (sirve igual en llano, en pliegue y en bolsillo)
+          // arista convexa (ta·nb < 0): la cuña de material contiene ta+tb; cóncava (pliegue, bolsillo): la de aire → −(ta+tb)
+          const sg = (ta[0] * nb[0] + ta[1] * nb[1] + ta[2] * nb[2]) + (tb[0] * na[0] + tb[1] * na[1] + tb[2] * na[2]) > 0 ? -1 : 1;
+          dirE.set(Math.min(u, v) + ',' + Math.max(u, v), [ta[0] - tb[0], ta[1] - tb[1], ta[2] - tb[2], -(na[0] + nb[0]) + sg * (ta[0] + tb[0]), -(na[1] + nb[1]) + sg * (ta[1] + tb[1]), -(na[2] + nb[2]) + sg * (ta[2] + tb[2])]);
+        } else dirE.set(Math.min(u, v) + ',' + Math.max(u, v), [ca[0] - cb[0], ca[1] - cb[1], ca[2] - cb[2]]);
       }
       const visto = new Set();
       const empezar = [...ady.keys()].sort((x, y) => (ady.get(x).length === 2) - (ady.get(y).length === 2)); // primero los extremos
@@ -442,19 +553,20 @@ export async function particionPorColor(nm, m, col, { holgura = .2, pared = 1.2,
         const pts = V.map(v => [P[3 * v], P[3 * v + 1], P[3 * v + 2]]), ds = [];
         const acu = [0]; for (let i = 1; i < pts.length; i++) acu.push(acu[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2]));
         const Lg = acu[acu.length - 1]; if (Lg < 3) continue;
-        const n = Math.max(4, Math.round(Lg / paso2)), R = [], D = []; let j = 0;
+        const n = Math.max(4, Math.round(Lg / paso2)), R = [], D = [], Din = []; let j = 0;
         for (let t = 0; t < (cerr ? n : n + 1); t++) {
           const st = t * Lg / n; while (j < acu.length - 2 && acu[j + 1] < st) j++;
           const w = (st - acu[j]) / ((acu[j + 1] - acu[j]) || 1);
           R.push([0, 1, 2].map(c => pts[j][c] + w * (pts[j + 1][c] - pts[j][c])));
-          const e = dirE.get(Math.min(V[j], V[j + 1]) + ',' + Math.max(V[j], V[j + 1])) || [0, 0, 0]; D.push(e.slice());
+          const e = dirE.get(Math.min(V[j], V[j + 1]) + ',' + Math.max(V[j], V[j + 1])) || [0, 0, 0, 0, 0, 0]; D.push(e.slice(0, 3)); if (cosDirBis) Din.push(e.slice(3, 6));
         }
         // suavizado gaussiano a lo largo de la curva (posición y dirección «hacia a»)
         const m = R.length, sgm = sig / paso2, rad = Math.ceil(3 * sgm), ker = []; for (let i = -rad; i <= rad; i++) ker.push(Math.exp(-i * i / (2 * sgm * sgm)));
         const suave = X => X.map((_, i) => { const r = [0, 0, 0]; let ws = 0; for (let d = -rad; d <= rad; d++) { let q = i + d; if (cerr) q = ((q % m) + m) % m; else if (q < 0 || q >= m) continue; const w = ker[d + rad]; ws += w; for (let c = 0; c < 3; c++) r[c] += w * X[q][c]; } return r.map(x => x / ws); });
         const Rs = suave(R), Ds = suave(suave(D));
         const Tn = Rs.map((_, i) => { const i0 = cerr ? (i - 1 + m) % m : Math.max(0, i - 1), i1 = cerr ? (i + 1) % m : Math.min(m - 1, i + 1); const t = [0, 1, 2].map(c => Rs[i1][c] - Rs[i0][c]); const l = Math.hypot(...t) || 1; return t.map(x => x / l); });
-        const Ms = Ds.map((d, i) => { const t = Tn[i], dt = d[0] * t[0] + d[1] * t[1] + d[2] * t[2]; const v = [d[0] - dt * t[0], d[1] - dt * t[1], d[2] - dt * t[2]]; const l = Math.hypot(...v) || 1; return v.map(x => x / l); });
+        let Ms = Ds.map((d, i) => { const t = Tn[i], dt = d[0] * t[0] + d[1] * t[1] + d[2] * t[2]; const v = [d[0] - dt * t[0], d[1] - dt * t[1], d[2] - dt * t[2]]; const l = Math.hypot(...v) || 1; return v.map(x => x / l); });
+        if (cosDirBis) { const Is = suave(Din); Ms = Ms.map((mo, i) => { const t = Tn[i], d = Is[i]; const v = [t[1] * d[2] - t[2] * d[1], t[2] * d[0] - t[0] * d[2], t[0] * d[1] - t[1] * d[0]], l = Math.hypot(...v); if (l < 1e-6) return mo; const sg = v[0] * mo[0] + v[1] * mo[1] + v[2] * mo[2] < 0 ? -1 : 1; return v.map(x => sg * x / l); }); }
         costuras.push({ a, b, pl, P: Rs, M: Ms, cerr });
       }
     }
@@ -530,7 +642,7 @@ export async function particionPorColor(nm, m, col, { holgura = .2, pared = 1.2,
       }
       if (globalThis.__dbgV) console.log('costuras en bisectriz: nodos', nb);
     }
-    if (globalThis.__volcar) globalThis.__volcar('costuras', costuras.map(cs => ({ a: etiquetas[cs.a], b: etiquetas[cs.b], P: cs.P.map(p => p.map(x => +x.toFixed(3))), cerr: cs.cerr })));
+    if (globalThis.__volcar) globalThis.__volcar('costuras', costuras.map(cs => ({ a: etiquetas[cs.a], b: etiquetas[cs.b], P: cs.P.map(p => p.map(x => +x.toFixed(3))), M: cs.M.map(p => p.map(x => +x.toFixed(3))), cerr: cs.cerr })));
     if (globalThis.__dbgV) console.log('costuras lisas', costuras.length, costuras.map(c => etiquetas[c.a] + '-' + etiquetas[c.b] + (c.pl ? '(plano)' : '') + ':' + c.P.length).join(' '));
     dbg('costuras');
   }
@@ -762,6 +874,7 @@ export async function particionPorColor(nm, m, col, { holgura = .2, pared = 1.2,
       // Manifold resta dos superficies casi coincidentes. Con empuje > 0 la región de la bata se pasa un poco y su borde lo pone solo la resta.
       const empuje = planoV >= 8 ? (globalThis.__empuje ?? (pulirOn ? .4 : 0)) : 0;
       const cunaR = pulirOn && planoV >= 8 ? (globalThis.__costuraCuna ?? .8) : 0;
+      const cosPeso = globalThis.__costuraPeso ?? 0; // > 0: modo «desempate» (ver abajo)
       const cunaCs = costuras.map(cs => cunaR > 0 && listaPlanos.some(pl => pl.completo && !pl.lisa && ((pl.a === cs.a && pl.b === cs.b) || (pl.a === cs.b && pl.b === cs.a))));
       const empujaCs = costuras.map(cs => empuje > 0 && listaPlanos.some(pl => pl.completo && !pl.lisa && pl.a === l && ((pl.b === cs.a && l === cs.b) || (pl.b === cs.b && l === cs.a))));
       for (let i = 0; i < N; i++) {
@@ -780,7 +893,8 @@ export async function particionPorColor(nm, m, col, { holgura = .2, pared = 1.2,
         // junto a la curva, así que su ruido mueve menos la costura.
         if (cunaCs[ci] && !cosBis[i]) { const tau = Math.max(.05, Math.min(1, cosW[i] / cunaR)); sd = sd / tau; }
         const g = Math.max(-2, Math.min(2, (cs.a === l ? sd : -sd) + (empujaCs[ci] ? empuje : 0))), w = Math.min(1, Math.max(0, (R2 - cosW[i]) / (R2 - R1)));
-        F[i] = w * g + (1 - w) * F[i];
+        if (cosPeso > 0 && !cunaCs[ci]) F[i] += cosPeso * w * g; // desempate: la cinta solo decide donde las pieles empatan
+        else F[i] = w * g + (1 - w) * F[i];
       }
     }
     for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (i === 0 || j === 0 || k === 0 || i === nx - 1 || j === ny - 1 || k === nz - 1) F[id3(i, j, k)] = -1;
@@ -949,6 +1063,81 @@ export async function particionPorColor(nm, m, col, { holgura = .2, pared = 1.2,
     pos.set(nuevo);
     estPulir.movidos += mov; estPulir.vueltos += rev; estPulir.t += performance.now() - t0p;
     if (globalThis.__dbgV) console.log('pulido', etiquetas[l], 'umbral', u.toFixed(2), 'vértices', nv, 'movidos', mov, 'vueltos', rev, ((performance.now() - t0p) / 1000).toFixed(2) + ' s');
+  };
+  // ── Bolsillos 'p'/'s': proyección EXACTA de la superficie de unión junto a las costuras ─────────────────────────
+  // f(x) = (dO − dL)/|nO − nL| con dL = distancia exacta a la piel propia, dO = a la de cualquier otro color (no detalle,
+  // no incrustación), n = dirección desde el punto más cercano. Es la distancia (con signo) a la bisectriz de las dos
+  // pieles. Cada vértice con las dos pieles a < R2 se lleva con Newton a f = umbral (±holgura/2); entre R1 y R2 el
+  // desplazamiento se mezcla con el de siempre. Seguridad: máximo __bolMax·paso y ningún triángulo gira > 60°.
+  const proyExacta = (mc, l, u) => {
+    if (!exactoQ || esDet[l] || esInc(l)) return mc;
+    const t0b = performance.now(), R1 = globalThis.__bolR1 ?? .5, R2 = globalThis.__bolR2 ?? 1.1, dmax = (globalThis.__bolMax ?? .8) * H, itMax = globalThis.__bolIter ?? 2;
+    let pos = mc.pos, tri = mc.tri; let nv = pos.length / 3;
+    const nodo = (x, y, z) => { const i = Math.round((x - o[0]) / H), j = Math.round((y - o[1]) / H), k = Math.round((z - o[2]) / H); if (i < 1 || j < 1 || k < 1 || i >= nx - 1 || j >= ny - 1 || k >= nz - 1) return -1; return id3(i, j, k); };
+    const R2c = globalThis.__bolCand ?? R2, subD = globalThis.__bolSubD ?? .6;
+    const cand = v => { const q = nodo(pos[3 * v], pos[3 * v + 1], pos[3 * v + 2]); return q >= 0 && best2[q] < R2c && (dentro[q] || best1[q] < 2 * H); };
+    const candS = v => { const q = nodo(pos[3 * v], pos[3 * v + 1], pos[3 * v + 2]); return q >= 0 && best2[q] < R2c && best1[q] < subD; };
+    // 's': subdivisión 1→4 (con 1→2 / 1→3 en los triángulos de transición: sin grietas) de la banda
+    if (bolS) for (let nivel = 0; nivel < (globalThis.__bolSubN ?? 1); nivel++) {
+      const enB = new Uint8Array(nv); for (let v = 0; v < nv; v++) enB[v] = candS(v) ? 1 : 0;
+      const mid = new Map(); let np = nv; const extra = [];
+      const lmin = globalThis.__bolLmin ?? .12;
+      const corta = (a, b) => { if (!enB[a] && !enB[b]) return -1; const dx = pos[3 * a] - pos[3 * b], dy = pos[3 * a + 1] - pos[3 * b + 1], dz = pos[3 * a + 2] - pos[3 * b + 2]; if (dx * dx + dy * dy + dz * dz < lmin * lmin) return -1; const k = a < b ? a * 4294967296 + b : b * 4294967296 + a; let m = mid.get(k); if (m === undefined) { m = np++; mid.set(k, m); extra.push((pos[3 * a] + pos[3 * b]) / 2, (pos[3 * a + 1] + pos[3 * b + 1]) / 2, (pos[3 * a + 2] + pos[3 * b + 2]) / 2); } return m; };
+      const nt = [];
+      for (let t = 0; t < tri.length; t += 3) {
+        const a = tri[t], b = tri[t + 1], c = tri[t + 2], mab = corta(a, b), mbc = corta(b, c), mca = corta(c, a), k = (mab >= 0) + (mbc >= 0) + (mca >= 0);
+        if (k === 0) nt.push(a, b, c);
+        else if (k === 3) nt.push(a, mab, mca, mab, b, mbc, mca, mbc, c, mab, mbc, mca);
+        else if (k === 1) { if (mab >= 0) nt.push(a, mab, c, mab, b, c); else if (mbc >= 0) nt.push(a, b, mbc, a, mbc, c); else nt.push(a, b, mca, mca, b, c); }
+        else { // dos aristas partidas: rotar para que la NO partida sea c→a
+          let A = a, B = b, C = c, m1 = mab, m2 = mbc;
+          if (mab < 0) { A = b; B = c; C = a; m1 = mbc; m2 = mca; } else if (mbc < 0) { A = c; B = a; C = b; m1 = mca; m2 = mab; }
+          nt.push(A, m1, C, m1, B, m2, m1, m2, C);
+        }
+      }
+      if (!extra.length) break;
+      const p2 = new Float32Array(np * 3); p2.set(pos); p2.set(extra, nv * 3); pos = p2; tri = Uint32Array.from(nt); nv = np; bolEst.sub += extra.length / 3;
+    }
+    const dl = new Float64Array(NL), ql = new Float64Array(3 * NL), nuevo = pos.slice(); let mov = 0;
+    for (let v = 0; v < nv; v++) {
+      if (!cand(v)) continue;
+      const x0 = pos[3 * v], y0 = pos[3 * v + 1], z0 = pos[3 * v + 2]; let x = x0, y = y0, z = z0, w = -1, ok = true;
+      // radio de búsqueda: lo justo (el coste crece con el cubo del radio)
+      let Rb = Math.min(R2 + .3, best2[nodo(x0, y0, z0)] + .6 * H + .05);
+      for (let it = 0; it < itMax; it++) {
+        exactoQ(x, y, z, Rb, dl, ql);
+        let dO = Infinity, lo = -1; for (let q = 0; q < NL; q++) if (q !== l && !esDet[q] && !esInc(q) && dl[q] < dO) { dO = dl[q]; lo = q; }
+        const dL = dl[l];
+        if (!(dL < Infinity) || lo < 0) { ok = false; break; }
+        if (it === 0) { w = Math.min(1, Math.max(0, (R2 - Math.max(dL, dO)) / (R2 - R1))); if (w <= 0) { ok = false; break; } }
+        let gx = 0, gy = 0, gz = 0;
+        if (dO > 1e-5) { gx += (x - ql[3 * lo]) / dO; gy += (y - ql[3 * lo + 1]) / dO; gz += (z - ql[3 * lo + 2]) / dO; }
+        if (dL > 1e-5) { gx -= (x - ql[3 * l]) / dL; gy -= (y - ql[3 * l + 1]) / dL; gz -= (z - ql[3 * l + 2]) / dL; }
+        const gl = Math.hypot(gx, gy, gz); if (gl < .3) { ok = false; break; }
+        const f = (dO - dL) / gl - u; let s = Math.max(-.35 * H, Math.min(.35 * H, f));
+        x -= s * gx / gl; y -= s * gy / gl; z -= s * gz / gl; if (Math.abs(f) < 2e-3) break;
+        Rb = Math.max(dL, dO) + Math.abs(s) + .05;
+      }
+      if (!ok) continue;
+      const dx = x - x0, dy = y - y0, dz = z - z0; if (Math.hypot(dx, dy, dz) > dmax) continue;
+      nuevo[3 * v] = x0 + w * dx; nuevo[3 * v + 1] = y0 + w * dy; nuevo[3 * v + 2] = z0 + w * dz; mov++;
+    }
+    let rev = 0;
+    for (let pasada = 0; pasada < 4; pasada++) { // ningún triángulo puede girar más de 60°
+      let cambio = 0;
+      for (let t = 0; t < tri.length; t += 3) {
+        const a = 3 * tri[t], b = 3 * tri[t + 1], c = 3 * tri[t + 2];
+        const n0x = (pos[b + 1] - pos[a + 1]) * (pos[c + 2] - pos[a + 2]) - (pos[b + 2] - pos[a + 2]) * (pos[c + 1] - pos[a + 1]), n0y = (pos[b + 2] - pos[a + 2]) * (pos[c] - pos[a]) - (pos[b] - pos[a]) * (pos[c + 2] - pos[a + 2]), n0z = (pos[b] - pos[a]) * (pos[c + 1] - pos[a + 1]) - (pos[b + 1] - pos[a + 1]) * (pos[c] - pos[a]);
+        const n1x = (nuevo[b + 1] - nuevo[a + 1]) * (nuevo[c + 2] - nuevo[a + 2]) - (nuevo[b + 2] - nuevo[a + 2]) * (nuevo[c + 1] - nuevo[a + 1]), n1y = (nuevo[b + 2] - nuevo[a + 2]) * (nuevo[c] - nuevo[a]) - (nuevo[b] - nuevo[a]) * (nuevo[c + 2] - nuevo[a + 2]), n1z = (nuevo[b] - nuevo[a]) * (nuevo[c + 1] - nuevo[a + 1]) - (nuevo[b + 1] - nuevo[a + 1]) * (nuevo[c] - nuevo[a]);
+        const l0 = Math.hypot(n0x, n0y, n0z), l1 = Math.hypot(n1x, n1y, n1z); if (l0 < 1e-12) continue;
+        if (l1 > 1e-12 && n0x * n1x + n0y * n1y + n0z * n1z > .5 * l0 * l1) continue;
+        for (const w of [a, b, c]) if (nuevo[w] !== pos[w] || nuevo[w + 1] !== pos[w + 1] || nuevo[w + 2] !== pos[w + 2]) { nuevo[w] = pos[w]; nuevo[w + 1] = pos[w + 1]; nuevo[w + 2] = pos[w + 2]; cambio++; }
+      }
+      rev += cambio; if (!cambio) break;
+    }
+    bolEst.movidos += mov; bolEst.vueltos += rev; bolEst.tProy += (performance.now() - t0b) / 1000;
+    if (globalThis.__dbgV) console.log('bolsillos: proyección', etiquetas[l], 'umbral', u.toFixed(2), 'vértices', nv, 'movidos', mov, 'vueltos', rev, ((performance.now() - t0b) / 1000).toFixed(2) + ' s');
+    return { pos: nuevo, tri };
   };
   // ── Incrustaciones: construcción de los prismas ─────────────────────────────────────────────────────────────
   // Por cada grupo de incrustaciones que se tocan (p. ej. solapa + cuello en V) se usa UNA dirección de
@@ -1215,6 +1404,16 @@ export async function particionPorColor(nm, m, col, { holgura = .2, pared = 1.2,
     return res;
   };
   // Sólido original con identidad de caras.
+  // ── Costura final lisa (globalThis.__costuraFinal = σ en mm; 0 = apagado) ─────────────────────────────────────
+  // Post-proceso de cada pieza ya cortada (Manifold): la costura es la línea donde la piel (caras con origen) toca
+  // las caras de corte. Esa línea sale con dientes donde la superficie de corte llega casi tangente a la piel (la
+  // rejilla de 0,6 mm la mueve de más) o sigue la escalera de triángulos pintados. Aquí cada cadena de vértices de
+  // la costura se alisa con una gaussiana σ a lo largo de la curva y cada vértice se lleva hacia su posición alisada
+  // DENTRO del plano tangente de la piel (no se sale de la superficie), con un tope de desplazamiento (__costuraFinalMax,
+  // 0,35 mm). La topología no cambia (la pieza sigue cerrada); si alguna cara gira más de 60° el vértice vuelve atrás.
+  const COSTURA_FINAL = globalThis.__costuraFinal ?? (LIMPIA ? .4 : 0);
+  const optCF = { dmax: globalThis.__costuraFinalMax ?? (LIMPIA ? .25 : .35), arrastre: globalThis.__costuraFinalArrastre ?? (LIMPIA ? 1 : 0) };
+  const alisarCosturaPieza = (pos, TV, origen, sig, l) => { const r = alisarCostura(pos, TV, origen, sig, optCF); if (globalThis.__dbgV) console.log('costura final', etiquetas[l], JSON.stringify(r)); };
   const borrar = []; const gg = x => { borrar.push(x); return x; };
   try {
     const idM = W.Manifold.reserveIDs(1);
@@ -1222,7 +1421,7 @@ export async function particionPorColor(nm, m, col, { holgura = .2, pared = 1.2,
     mesh0.merge();
     const solido = gg(new W.Manifold(mesh0)), st = solido.status?.(); if (st && st !== 'NoError') return { motivo: 'malla no cerrada' };
     const areaCara = new Float64Array(nf), areaL = new Float64Array(NL);
-    for (let f = 0; f < nf; f++) { const a = 3 * T[3 * f], c1 = 3 * T[3 * f + 1], c2 = 3 * T[3 * f + 2]; const ux = P[c1] - P[a], uy = P[c1 + 1] - P[a + 1], uz = P[c1 + 2] - P[a + 2], wx = P[c2] - P[a], wy = P[c2 + 1] - P[a + 1], wz = P[c2 + 2] - P[a + 2]; areaCara[f] = Math.hypot(uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx) / 2; areaL[lab[f]] += areaCara[f]; }
+    for (let f = 0; f < nf; f++) { const a = 3 * T[3 * f], c1 = 3 * T[3 * f + 1], c2 = 3 * T[3 * f + 2]; const ux = P[c1] - P[a], uy = P[c1 + 1] - P[a + 1], uz = P[c1 + 2] - P[a + 2], wx = P[c2] - P[a], wy = P[c2 + 1] - P[a + 1], wz = P[c2 + 2] - P[a + 2]; areaCara[f] = Math.hypot(uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx) / 2; if (!lamina?.[f]) areaL[lab[f]] += areaCara[f]; } // las caras de corte de una lámina lisa no son piel pintada: no cuentan en el % conservado
     const colDe = etiquetas.map((L, l) => { const k = new Map(); let mejor = L * 64, n = 0; for (const f of porColor[l]) if (etq(col[f]) === L) { const v = (k.get(col[f]) || 0) + 1; k.set(col[f], v); if (v > n) { n = v; mejor = col[f]; } } return mejor; });
     const piezas = [], informe = [];
     // región de un color: tetraedros marchantes + alisado
@@ -1233,7 +1432,8 @@ export async function particionPorColor(nm, m, col, { holgura = .2, pared = 1.2,
       if ((globalThis.__liso ?? 10) > 0) { // alisar sobre la malla ya soldada (topología limpia)
         const g0 = reg.getMesh(), np0 = g0.numProp, nv0 = g0.vertProperties.length / np0, p0 = new Float32Array(nv0 * 3);
         for (let i = 0; i < nv0; i++) { p0[3 * i] = g0.vertProperties[np0 * i]; p0[3 * i + 1] = g0.vertProperties[np0 * i + 1]; p0[3 * i + 2] = g0.vertProperties[np0 * i + 2]; }
-        const m2 = { pos: p0, tri: Uint32Array.from(g0.triVerts) }; alisar(m2, globalThis.__liso, l); if (pulirOn && (globalThis.__pulirTodos || pulirL(l))) proyectar(m2, Fl, umbral, l);
+        const m2 = { pos: p0, tri: Uint32Array.from(g0.triVerts) }; alisar(m2, globalThis.__liso, l); if (pulirOn && (pulirTodos || pulirL(l))) proyectar(m2, Fl, umbral, l);
+        if (bolP && l >= 0) { const r3 = proyExacta(m2, l, umbral); m2.pos = r3.pos; m2.tri = r3.tri; }
         try { const r2 = new W.Manifold(new W.Mesh({ numProp: 3, vertProperties: m2.pos, triVerts: m2.tri })); reg = gg(r2); } catch (e) { if (globalThis.__dbgV) console.log('alisado no válido:', e.message); }
       }
       return reg;
@@ -1253,6 +1453,7 @@ export async function particionPorColor(nm, m, col, { holgura = .2, pared = 1.2,
         for (let i = 0; i < nv; i++) { pos[3 * i] = me.vertProperties[np * i]; pos[3 * i + 1] = me.vertProperties[np * i + 1]; pos[3 * i + 2] = me.vertProperties[np * i + 2]; }
         const TV = me.triVerts, nt = TV.length / 3, origen = new Int32Array(nt).fill(-1);
         for (let r = 0; r < me.runOriginalID.length; r++) if (me.runOriginalID[r] === idM) for (let t = me.runIndex[r] / 3; t < me.runIndex[r + 1] / 3; t++) origen[t] = me.faceID[t];
+        if (COSTURA_FINAL > 0) alisarCosturaPieza(pos, TV, origen, COSTURA_FINAL, l);
         // Trozos de la pieza (unión por vértices): se quedan los que tienen piel de su color o volumen apreciable.
         const padre = new Int32Array(nv); for (let i = 0; i < nv; i++) padre[i] = i;
         const raiz = x => { while (padre[x] !== x) { padre[x] = padre[padre[x]]; x = padre[x]; } return x; };
@@ -1266,16 +1467,16 @@ export async function particionPorColor(nm, m, col, { holgura = .2, pared = 1.2,
         const vmax = Math.max(0, ...volT.values()), pmax = Math.max(0, ...pielT.values());
         const quedan = new Set([...volT.keys()].filter(r => (pielT.get(r) || 0) > Math.max(.02 * pmax, 4 * H * H) || volT.get(r) > .05 * vmax));
         if (globalThis.__dbgV) { const fuera = [...volT.keys()].filter(r => !quedan.has(r)); if (fuera.length) console.log('pieza', etiquetas[l], 'trozos quitados', fuera.length, 'vol', fuera.reduce((a, r) => a + volT.get(r), 0).toFixed(1), 'máx', Math.max(...fuera.map(r => volT.get(r))).toFixed(1)); }
-        const tri = [], cc = []; let propia = 0, ajena = 0;
+        const tri = [], cc = [], pielV = []; let propia = 0, ajena = 0;
         for (let t = 0; t < nt; t++) {
           if (!quedan.has(raiz(TV[3 * t]))) continue;
           tri.push(TV[3 * t], TV[3 * t + 1], TV[3 * t + 2]);
-          const f = origen[t];
+          const f = origen[t]; pielV.push(f >= 0 ? (lab[f] === l ? 1 : 2) : 0);
           const a3 = 3 * TV[3 * t], b3 = 3 * TV[3 * t + 1], c3 = 3 * TV[3 * t + 2], ux = pos[b3] - pos[a3], uy = pos[b3 + 1] - pos[a3 + 1], uz = pos[b3 + 2] - pos[a3 + 2], wx = pos[c3] - pos[a3], wy = pos[c3 + 1] - pos[a3 + 1], wz = pos[c3 + 2] - pos[a3 + 2], at = Math.hypot(uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx) / 2;
-          if (f >= 0) { if (lab[f] === l) { propia += at; cc.push(etq(col[f]) === etiquetas[l] ? col[f] : colDe[l]); } else { ajena += at; cc.push(colDe[l]); } }
+          if (f >= 0) { if (lab[f] === l) { if (!lamina?.[f]) propia += at; cc.push(etq(col[f]) === etiquetas[l] ? col[f] : colDe[l]); } else { if (!lamina?.[f]) ajena += at; cc.push(colDe[l]); } }
           else cc.push(colDe[l]);
         }
-        if (tri.length) piezas.push({ etiqueta: etiquetas[l], malla: { pos, tri: Uint32Array.from(tri) }, col: Int16Array.from(cc) });
+        if (tri.length) { piezas.push({ etiqueta: etiquetas[l], malla: { pos, tri: Uint32Array.from(tri) }, col: Int16Array.from(cc) }); if (globalThis.__volcar) piezas[piezas.length - 1].malla.piel = Uint8Array.from(pielV); }
         informe.push({ etiqueta: etiquetas[l], conservado: areaL[l] ? propia / areaL[l] : 1, pureza: propia + ajena ? propia / (propia + ajena) : 1, area: areaL[l] });
         pieza.delete(); borrar.splice(borrar.indexOf(pieza), 1);
         dbg(`pieza ${etiquetas[l]}: ${tri.length / 3} caras, conserva ${(propia / (areaL[l] || 1) * 100).toFixed(1)} %, pureza ${(propia / ((propia + ajena) || 1) * 100).toFixed(1)} %`);
@@ -1315,6 +1516,7 @@ export async function particionPorColor(nm, m, col, { holgura = .2, pared = 1.2,
       await formarPieza(l, reg);
     }
     piezas.sort((x, y) => x.etiqueta - y.etiqueta); informe.sort((x, y) => x.etiqueta - y.etiqueta);
+    if (BOL) { globalThis.__bolEst = bolEst; dbg('bolsillos: ' + JSON.stringify(bolEst)); }
     if (!piezas.length) return { motivo: 'sin piezas' };
     return { piezas, informe, paso: H };
   } finally { for (const x of borrar) try { x.delete(); } catch (e) {} }

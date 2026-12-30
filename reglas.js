@@ -91,7 +91,7 @@ export function unirDetalles(m, lab, { G = topologia(m).gemela, grosorDe = null,
 }
 
 // ---------- Bordes al surco: corte mínimo (Dinic) en una banda alrededor de cada borde entre dos colores ----------
-function flujoMaximo(n, aristas, s, t) {
+export function flujoMaximo(n, aristas, s, t) {
   // aristas: [u, v, cap, capRev] → grafo residual
   const m2 = aristas.length / 4, cabeza = new Int32Array(n).fill(-1), sig = new Int32Array(2 * m2), destino = new Int32Array(2 * m2), cap = new Float64Array(2 * m2);
   for (let i = 0; i < m2; i++) {
@@ -181,12 +181,32 @@ export function ajustarBordes(m, lab, { G = topologia(m).gemela, banda = 6, lamb
 // ---------- Montaje: ¿por dónde sale cada pieza de sus vecinas? ----------
 // piezas: [{ etiqueta, malla:{pos,tri} }]. Se miran las caras de unión (las que tocan otra pieza a menos de
 // «cerca» mm) y, para cada par, se busca una dirección en la que la pieza pequeña salga sin chocar.
-export function revisarMontaje(piezas, { cerca = .8, direcciones = 400 } = {}) {
+// Con «ejes» (piezas con encaje: { i, j, dir }, la pieza i sale de j hacia dir) solo vale esa dirección.
+export function revisarMontaje(piezas, { cerca = .8, direcciones = 400, ejes = [] } = {}) {
+  const { contactos, vol } = contactosDe(piezas, cerca), dirs = []; const ga = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < direcciones; i++) { const y = 1 - 2 * (i + .5) / direcciones, r = Math.sqrt(1 - y * y); dirs.push([Math.cos(ga * i) * r, y, Math.sin(ga * i) * r]); }
+  const res = [];
+  for (const [ck, L] of contactos) {
+    const [k, j] = ck.split(',').map(Number); if (vol[k] > vol[j]) continue; // se mira la salida de la pequeña
+    let tot = 0; for (let i = 3; i < L.length; i += 4) tot += L[i]; if (tot < 2) continue;
+    const e = ejes.find(x => (x.i === k && x.j === j) || (x.i === j && x.j === k)), prueba = e ? [e.i === k ? e.dir : e.dir.map(x => -x)] : dirs;
+    let mejor = Infinity, md = null;
+    for (const d of prueba) { const c = estorbo(L, d); if (c < mejor) { mejor = c; md = d; } }
+    res.push({ pieza: piezas[k].etiqueta, vecina: piezas[j].etiqueta, area: tot, choca: mejor / tot, direccion: md, encaje: !!e });
+  }
+  return res;
+}
+// mm² de la cara de unión que estorban al salir hacia d
+function estorbo(L, d) { let mal = 0; for (let i = 0; i < L.length; i += 4) if (L[i] * d[0] + L[i + 1] * d[1] + L[i + 2] * d[2] > .17) mal += L[i + 3]; return mal; }
+// ¿Puede salir la pieza i de la j hacia dir? Devuelve la parte de la unión que estorba (0 = sale limpia).
+export function saleHacia({ contactos, vol }, i, j, dir) {
+  const menor = vol[i] <= vol[j], L = contactos.get(menor ? i + ',' + j : j + ',' + i); if (!L) return 0;
+  let tot = 0; for (let k = 3; k < L.length; k += 4) tot += L[k]; return estorbo(L, menor ? dir : dir.map(x => -x)) / (tot || 1);
+}
+export function contactosDe(piezas, cerca = .8) {
   // rejilla hash de los vértices de todas las piezas
   const h = cerca, mapa = new Map(), clave = (x, y, z) => (Math.floor(x / h) * 73856093) ^ (Math.floor(y / h) * 19349663) ^ (Math.floor(z / h) * 83492791);
   piezas.forEach((p, k) => { const P = p.malla.pos; for (let i = 0; i < P.length; i += 9) { const c = clave(P[i], P[i + 1], P[i + 2]); let l = mapa.get(c); if (!l) mapa.set(c, l = []); l.push(k, P[i], P[i + 1], P[i + 2]); } });
-  const dirs = []; const ga = Math.PI * (3 - Math.sqrt(5));
-  for (let i = 0; i < direcciones; i++) { const y = 1 - 2 * (i + .5) / direcciones, r = Math.sqrt(1 - y * y); dirs.push([Math.cos(ga * i) * r, y, Math.sin(ga * i) * r]); }
   const vol = piezas.map(p => { const P = p.malla.pos, T = p.malla.tri; let v = 0; for (let f = 0; f < T.length; f += 3) { const a = 3 * T[f], b = 3 * T[f + 1], c = 3 * T[f + 2]; v += (P[a] * (P[b + 1] * P[c + 2] - P[b + 2] * P[c + 1]) - P[a + 1] * (P[b] * P[c + 2] - P[b + 2] * P[c]) + P[a + 2] * (P[b] * P[c + 1] - P[b + 1] * P[c])) / 6; } return Math.abs(v); });
   const contactos = new Map(); // "k,j" → lista de [nx,ny,nz,area] de caras de k que tocan j
   piezas.forEach((p, k) => {
@@ -201,13 +221,5 @@ export function revisarMontaje(piezas, { cerca = .8, direcciones = 400 } = {}) {
       const ck = k + ',' + otro; let L = contactos.get(ck); if (!L) contactos.set(ck, L = []); L.push(nx / l2, ny / l2, nz / l2, l2 / 2);
     }
   });
-  const res = [];
-  for (const [ck, L] of contactos) {
-    const [k, j] = ck.split(',').map(Number); if (vol[k] > vol[j]) continue; // se mira la salida de la pequeña
-    let tot = 0; for (let i = 3; i < L.length; i += 4) tot += L[i]; if (tot < 2) continue;
-    let mejor = Infinity, md = null;
-    for (const d of dirs) { let mal = 0; for (let i = 0; i < L.length; i += 4) if (L[i] * d[0] + L[i + 1] * d[1] + L[i + 2] * d[2] > .17) mal += L[i + 3]; if (mal < mejor) { mejor = mal; md = d; } }
-    res.push({ pieza: piezas[k].etiqueta, vecina: piezas[j].etiqueta, area: tot, choca: mejor / tot, direccion: md });
-  }
-  return res;
+  return { contactos, vol };
 }
