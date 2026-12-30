@@ -1,5 +1,70 @@
 # Bisturí 3D — Archivos para GitHub
 
+## Piezas macizas (v216, 29 de diciembre de 2026)
+
+- `preparar-solido.js` (código propio), antes de la Separación inteligente: cierra los agujeros y grietas de la figura y quita lo que está encerrado dentro (paredes de una cavidad, rellenos sueltos). Las piezas salen macizas.
+- Esas capas de dentro ya no cuentan como piezas al proponer los colores.
+- Si la figura no se puede cerrar o cortar, la Demostración lo dice. Ya no enseña la piel de cada color como si fuera la pieza.
+- Al final se revisa cada pieza y la que tenga defectos se repara sola.
+- Una figura ya maciza da exactamente el mismo resultado que en la v215.
+- Ojo: una figura hueca a propósito (hucha) también sale maciza si su hueco no comunica con fuera.
+
+## Reparación de malla nueva (v215, 29 de diciembre de 2026)
+
+- `reparar-rapido.js` (código propio): une, cose grietas, parte uniones en T, orienta y tapa cada agujero por separado; si uno falla, los demás siguen.
+- **Tapa curva**: en los agujeros grandes la tapa copia la curva de la piel de alrededor. Si la zona no es suave (pliegues, esquinas) o la tapa chocaría con la figura, queda plana.
+- Corre aparte (Worker): la pantalla responde y **Cancelar** la corta. La pieza no cambia hasta que termina.
+- Ya no se descarta una reparación por comparar el volumen con el de la pieza rota; se comprueba el tamaño y cuánta superficie se rehízo.
+- La usan la ventana de errores al importar y «Reparar malla». Los cortes y la Separación siguen con `reparar-malla.js`, sin cambios.
+- No funde dos partes cerradas que se cruzan.
+
+## Pincel para tableta, corte más ligero y licencias (v214, 29 de diciembre de 2026)
+
+- **Pincel inteligente (SAM)**: botones **Añadir** y **Quitar** (ya no hace falta teclado) y tres tamaños de zona, **Chica, Mediana y Grande**, que se pueden cambiar después de tocar. `sam-malla.js` rellena las caras sueltas y lleva el borde al surco. Se deshace con el «Deshacer» normal.
+- **Se quitó «Pintar con IA (Tencent)»**, por su licencia propia. La app ya no sube figuras a ningún servidor ni guarda el token de Hugging Face (borra el que hubiera).
+- **Láminas lisas**: cada lámina se aligera antes de cortar (tolerancia de 0,01 mm). La separación completa tarda entre un 8 y un 13 % menos en las figuras de prueba, con las mismas holguras.
+- **Encajes**: antes de poner una espiga se mira si las dos piezas pueden salir en su dirección; si la trabaría, no se pone. «Revisar el montaje» se hace al final, con los encajes ya puestos.
+- `LICENCIAS-TERCEROS.txt` incluye ahora Manifold, three.js, three-bvh-csg, Transformers.js y SlimSAM.
+
+## Más espacio para los colores (v213, 28 de diciembre de 2026)
+
+- **Separación inteligente**: todas las herramientas (Agregar, Quitar, + Nueva pieza, Unir, Cortar, Raya, Forma, Pincel y Menos/Más) están en el desplegable **Herramientas**. La que se está usando sale al lado, para apagarla o terminarla.
+- Los colores ocupan ese espacio en varias filas. En pantallas estrechas, o con más de 18 colores, cada uno muestra solo su número.
+- **Ajustes del corte** y **Ayudas con IA** se abren desde el menú principal, junto a «Proyecto», mientras la Separación está abierta. En pantalla completa están dentro de «Herramientas».
+
+## Arreglos y descarga en ZIP (v212, 26 de diciembre de 2026)
+
+- **Separación inteligente**: lo calculado para la Demostración se descarta si mientras tanto se abre otra pieza o cambia un color (antes «Separar» podía entregar las piezas de otro modelo o ignorar una unión).
+- **Deshacer y Rehacer** dentro de la Separación: cada trazo, unión, raya, pieza nueva o cambio de forma es un paso. No tocan lo hecho en el modelo antes de abrirla. Durante un cálculo largo no se puede deshacer, borrar ni cambiar de modelo.
+- **Reemplazar**: el proyecto abierto solo se quita cuando el archivo nuevo se ha leído bien.
+- **Figuras diminutas** (menos de 15 mm en total, o piezas de menos de 5 mm): la Separación pide antes la altura, porque el cálculo no terminaba.
+- **Avisos** (`avisos.js`): rojo si algo falló, azul si falta un paso, verde al guardar. Un modelo «sin errores» ya no sale en rojo y el panel no se cierra si la acción no se pudo hacer.
+- **Descargar todas las piezas (ZIP)**: un STL por pieza visible, en carpetas por color. El color es el que cubre al menos el 90 % de la pieza.
+
+## Raya, encajes y velocidad (v211, 24 de diciembre de 2026)
+
+- `raya.js`, botón «Raya»: una línea corta que cruza el surco entre dos partes las separa en dos piezas. «Deshacer» la revierte.
+- `encajes-laminas.js`, casilla «Encajes en las caras lisas» (apagada; solo actúa con «Láminas lisas»): espiga cuadrada y hueco con la holgura de los ajustes, donde quepan.
+- El motor deja de insistir con bordes largos que no se pueden cortar con lámina: tarda bastante menos en figuras con mucho pelo.
+- Conocido: mellas pequeñas donde el pantalón está fundido con el zapato.
+
+## Propuesta de piezas mejor (v210, 22 de diciembre de 2026)
+
+- `partes-niveles.js`: en modelos de un solo color, los trozos vecinos con la misma textura (pelo, trenzas, tejido) se proponen como una sola pieza.
+- Control «− Menos / Más +» en la barra de la Separación inteligente: cambia cuántas piezas se proponen. Si ya se pintó o unió algo a mano, avisa y pide repetir el toque.
+- No aparece en modelos con colores o textura, ni al seguir una separación anterior.
+
+## Láminas lisas, arreglos (v209, 22 de diciembre de 2026)
+
+- La opción sigue **apagada** por defecto. Las caras de corte ya no cuentan como piel pintada (falso aviso) ni dan colas finas a piezas pequeñas como el interior de una oreja.
+- La lámina ya no atraviesa paredes vecinas (raya en una solapa) ni deja tiras finas junto a las rendijas del modelo. A cambio, en rendijas muy estrechas queda la separación que trae el propio modelo, que puede ser menor que la holgura pedida.
+
+## Láminas lisas, experimental (v208, 22 de diciembre de 2026)
+
+- Separación inteligente → «Ajustes del corte» → «Láminas lisas (experimental)». Viene **apagada**: sin marcarla todo funciona como en la v207.
+- `motor.js` + `motor-separacion.js`: cada borde entre colores que forma un lazo limpio (cuello, cintura, tobillos, muñecas) se corta con una lámina lisa y con la holgura completa; los demás siguen con la partición de siempre.
+- Conocido: mellas donde el pantalón está fundido con el zapato, y algunos modelos tardan más.
+
 ## Interfaz nueva (6 de noviembre de 2026)
 
 - **Pantalla de inicio**: logotipo, formatos admitidos, mascota y dos botones: «Nuevo proyecto» y «Abrir modelo 3D». Si ya hay un modelo abierto aparece además «Volver a la mesa de trabajo».

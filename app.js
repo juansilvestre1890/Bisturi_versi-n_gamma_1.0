@@ -27,8 +27,8 @@ import {recoverBedLayout,assertBedLayoutRoundTrip} from './bed-project-roundtrip
 import {bedViewTransition,captureBedPlacementState} from './bed-view-switch.js';
 import {sliceMeshByWorldPlane} from './plane-cut.js?v=20261204c';
 import {setupCortePlano} from './corte-plano.js?v=20261204a';
-import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261219a';
-import {setupBisturiMagnetico} from './bisturi-magnetico.js?v=20261215b';
+import {setupSeparacionInteligente,clavesTextura,hornearTextura} from './separacion-inteligente.js?v=20261229c';
+import {setupBisturiMagnetico} from './bisturi-magnetico.js?v=20261229c';
 import {setupBisturiCurvo,setupBisturiCuna} from './bisturi-curvo.js?v=20261204a';
 import {setupBisturi} from './bisturi-herramientas.js?v=20261204a';
 import {repararUnionesT} from './mesh-tjunction.js?v=20261108o';
@@ -49,6 +49,7 @@ import {buildGeneralReport} from './general-report.js?v=20261204c';
 import {chooseModelBundle,resourceName} from './model-bundle.js';
 import {prepareSmallHoleRepair} from './mesh-repair.js';
 import {repararMalla} from './reparar-malla.js?v=20261207a';
+import {repararGeometria} from './reparar-rapido.js?v=20261229b';
 import {transferBetweenBeds,restoreDragPlacement,validateUniqueBedAssignments,validateFullBedBounds} from './bed-view-integrity.js';
 import {planAutomaticBedLayout} from './bed-auto-layout.js';
 import {convexHull,convexFootprintsOverlap,convexFootprintsDistance,rectangleFootprintDistance} from './bed-footprint.js';
@@ -781,12 +782,18 @@ function requireClosedResult(geometry,label){
 let avisoExport='';
 function status(t){try{esperaPorAviso(t)}catch(e){}if(avisoExport&&!/^Error/.test(t)&&/descargad|exportad|STL/.test(t)){t+=' '+avisoExport;avisoExport=''}$('status').textContent=t}
 function snapshot(){return {items:meshes.map(m=>({m,g:m.geometry,mat:m.material,parent:m.parent,p:m.position.toArray(),r:m.rotation.toArray().slice(0,3),s:m.scale.toArray(),visible:m.visible})),beds:beds.map(b=>({...b,items:[...b.items],placements:structuredClone(b.placements)})),nextBedId,activeBed,selected:selected?.uuid||null,surfaces:[...surfaceSelections.entries()].map(([id,set])=>[id,[...set]]),surfaceTouches:[...lastSurfaceTouch.entries()],rootPosition:root.position.toArray(),rootScale:root.scale.toArray(),rootQuaternion:root.quaternion.toArray(),explode,xray,explodeOrigins:[...explodeOrigins.entries()].map(([id,v])=>[id,v.toArray()])}}
+// Mientras se calcula algo largo no se puede deshacer, borrar ni cambiar de modelo: se perdería el cálculo.
+function trabajoEnCurso(){return esperas>0||!!window.bisturiInteligente?.estado?.ocupado}
+function avisoOcupado(){window.dispatchEvent(new CustomEvent('bisturi-aviso',{detail:{texto:'Espera a que termine el cálculo.'}}))}
+document.addEventListener('click',e=>{const b=e.target.closest?.('button,input');if(!b||!trabajoEnCurso())return;
+  if(!/^(newBtn|confirmNew|openBtn|demo\w*Btn|agregarSi|agregarNo|scaleBtn|inicioNuevo|inicioAbrir)$/.test(b.id)&&!b.closest('#openBtn,#inicioAbrir'))return;
+  e.preventDefault();e.stopImmediatePropagation();avisoOcupado()},true);
 function save(){undo.push(snapshot());if(undo.length>50)undo.shift();redo=[];dirty=true}
 function applyVisualState(){meshes.forEach(m=>{const mats=Array.isArray(m.material)?m.material:[m.material];mats.forEach(mat=>{if(!mat)return;mat.transparent=xray;mat.opacity=xray?.35:1;mat.depthWrite=!xray;mat.needsUpdate=true})});$('xrayBtn').classList.toggle('active',xray);$('explodeBtn').classList.toggle('active',explode)}
 function restore(s){clearSurfaceOverlays();disablePegTouch();pegCustomOffsets=null;pegAutoInfo=null;clearPegMarkers();touchPlaneActive=false;syncPlaneTouchUI();setGuide(false);cutPair=null;syncResultButtons();(transform.detach(),gizmoTarget=null);const desired=new Set(s.items.map(v=>v.m));for(const m of meshes)if(!desired.has(m))m.removeFromParent();meshes=s.items.map(v=>v.m);for(const v of s.items){if(v.m.parent!==v.parent)v.parent.add(v.m);v.m.geometry=v.g;if(v.mat)v.m.material=v.mat;v.m.position.fromArray(v.p);v.m.rotation.set(...v.r);v.m.scale.fromArray(v.s);v.m.visible=v.visible!==false}root.position.fromArray(s.rootPosition||[0,0,0]);root.scale.fromArray(s.rootScale||[1,1,1]);root.quaternion.fromArray(s.rootQuaternion||[0,0,0,1]);explode=!!s.explode;xray=!!s.xray;explodeOrigins=new Map((s.explodeOrigins||[]).map(([id,v])=>[id,new THREE.Vector3().fromArray(v)]));beds=s.beds.map(b=>({...b,items:[...b.items],placements:structuredClone(b.placements)}));nextBedId=s.nextBedId||Math.max(...beds.map(b=>b.id),0)+1;activeBed=beds.some(b=>b.id===s.activeBed)?s.activeBed:beds[0].id;selected=meshes.find(m=>m.uuid===s.selected)||null;modelLoaded=meshes.length>0;for(const [id,faces] of (s.surfaces||[])){const mesh=meshes.find(m=>m.uuid===id);if(mesh){surfaceSelections.set(id,new Set(faces));updateSurfaceOverlay(mesh)}}for(const [id,face] of (s.surfaceTouches||[]))if(surfaceSelections.get(id)?.has(face))lastSurfaceTouch.set(id,face);applyVisualState();refreshBeds();updateList();updateStats();if(bedMode)updateBedStage();if(selected&&tool==='Mover'&&!bedMode&&!explode)attachGizmo(selected);syncResultButtons()}
-function undoStep(){if(window.bisturiInteligente?.deshacerUnion?.())return;if(vistaActiva){cerrarVista(false);status('Vista previa cerrada; no se cortó nada.');return}if(!undo.length)return;redo.push(snapshot());restore(undo.pop());status('Acción deshecha.')}
-function redoStep(){if(vistaActiva)cerrarVista(false);if(!redo.length)return;undo.push(snapshot());restore(redo.pop());status('Acción rehecha.')}
-function clear(){if($('importDiagnosis'))$('importDiagnosis').textContent='Carga un modelo para comprobar sus mallas.';clearSurfaceOverlays();disablePegTouch();pegCustomOffsets=null;pegAutoInfo=null;clearPegMarkers();touchPlaneActive=false;syncPlaneTouchUI();setGuide(false);cutPair=null;syncResultButtons();leaveBed();(transform.detach(),gizmoTarget=null);root.clear();root.position.set(0,0,0);root.rotation.set(0,0,0);root.scale.set(1,1,1);meshes=[];selected=null;undo=[];redo=[];basePositions.clear();explodeOrigins.clear();originalMaterials.clear();modelLoaded=false;dirty=false;explode=false;xray=false;applyVisualState();updateList();updateStats();resetBeds()}
+function undoStep(){if(trabajoEnCurso())return avisoOcupado();if(window.bisturiInteligente?.deshacer?.())return;if(vistaActiva){cerrarVista(false);status('Vista previa cerrada; no se cortó nada.');return}if(!undo.length)return;redo.push(snapshot());restore(undo.pop());status('Acción deshecha.')}
+function redoStep(){if(trabajoEnCurso())return avisoOcupado();if(window.bisturiInteligente?.rehacer?.())return;if(vistaActiva)cerrarVista(false);if(!redo.length)return;undo.push(snapshot());restore(redo.pop());status('Acción rehecha.')}
+function clear(){window.bisturiInteligente?.salir?.();if($('importDiagnosis'))$('importDiagnosis').textContent='Carga un modelo para comprobar sus mallas.';clearSurfaceOverlays();disablePegTouch();pegCustomOffsets=null;pegAutoInfo=null;clearPegMarkers();touchPlaneActive=false;syncPlaneTouchUI();setGuide(false);cutPair=null;syncResultButtons();leaveBed();(transform.detach(),gizmoTarget=null);root.clear();root.position.set(0,0,0);root.rotation.set(0,0,0);root.scale.set(1,1,1);meshes=[];selected=null;undo=[];redo=[];basePositions.clear();explodeOrigins.clear();originalMaterials.clear();modelLoaded=false;dirty=false;explode=false;xray=false;applyVisualState();updateList();updateStats();resetBeds()}
 function prepare(object,name,agregar=false){if(agregar&&modelLoaded){agregarObjeto(object,name);return}clear();root.add(object);root.updateMatrixWorld(true);apoyarEnCama(object);object.traverse(child=>{if(!child.isMesh)return;if(!child.geometry?.attributes?.position)return;const mat=child.material;if(Array.isArray(mat))child.material=mat.map(m=>m.clone());else child.material=mat?.clone()||new THREE.MeshStandardMaterial({color:0x4da7eb});child.name=child.name||`Pieza ${meshes.length+1}`;meshes.push(child);originalMaterials.set(child.uuid,child.material);basePositions.set(child.uuid,child.position.clone());});modelLoaded=meshes.length>0;loadRaycastAcceleration().then(ok=>{if(ok&&modelLoaded)accelerateSurfaceMeshes(meshes)});$('projectName').value=name;fit();updateList();updateStats();refreshBeds();status(`${meshes.length} objeto(s) de malla cargado(s). Se pueden inspeccionar aunque tengan defectos.`);dirty=true;diagnoseAfterImport()}
 // Agregar otro objeto al proyecto abierto: se coloca a la derecha de lo que ya hay, apoyado a la misma altura y a su tamaño real.
 function agregarObjeto(object,name){save();root.updateMatrixWorld(true);const antes=new THREE.Box3().setFromObject(root);
@@ -796,11 +803,18 @@ function agregarObjeto(object,name){save();root.updateMatrixWorld(true);const an
   root.attach(object);root.updateMatrixWorld(true);const nuevas=[];
   object.traverse(child=>{if(!child.isMesh)return;if(!child.geometry?.attributes?.position)return;const mat=child.material;if(Array.isArray(mat))child.material=mat.map(m=>m.clone());else child.material=mat?.clone()||new THREE.MeshStandardMaterial({color:0x4da7eb});child.name=child.name||`${name} ${nuevas.length+1}`;meshes.push(child);nuevas.push(child);originalMaterials.set(child.uuid,child.material);basePositions.set(child.uuid,child.position.clone());});
   modelLoaded=meshes.length>0;applyVisualState();loadRaycastAcceleration().then(ok=>{if(ok&&modelLoaded)accelerateSurfaceMeshes(nuevas)});selected=nuevas[0]||selected;fit();updateList();updateStats();refreshBeds();status(`Se agregó «${name}» (${nuevas.length} malla(s)). Ahora hay ${meshes.length} pieza(s) en el proyecto.`);dirty=true;diagnoseAfterImport()}
+// Figura diminuta (casi siempre un archivo en metros o centímetros): la holgura no cabe y la separación no
+// terminaría nunca. Se ofrece cambiar la altura ahí mismo.
+async function figuraPequena(mm){
+  const k=await preguntarTamano(root,$('projectName').value||'modelo');
+  if(k!==1){const b=new THREE.Box3().setFromObject(root),y=b.getSize(new THREE.Vector3()).y*k;$('height').value=String(Number((unidadMedida()==='cm'?y/10:y).toPrecision(6)));$('scaleBtn').click();setTimeout(()=>window.dispatchEvent(new CustomEvent('bisturi-aviso',{detail:{tipo:'bien',texto:'Tamaño cambiado. Toca otra vez «Separación inteligente».'}})),50)}
+  else status(`No se puede separar: la pieza mide solo ${mm.toLocaleString('es',{maximumFractionDigits:1})} mm y la holgura no cabe. Cámbiale la altura en «Proyecto».`);
+}
 // Con un modelo abierto, al abrir otro archivo se pregunta si se agrega al proyecto o lo reemplaza (proyecto nuevo).
 function preguntarAgregar(files){const w=$('agregarAviso');if(!w){loadFile(files);return}
   w.hidden=false;const cerrar=()=>{w.hidden=true;$('agregarSi').onclick=$('agregarNo').onclick=$('agregarCancelar').onclick=null};
   $('agregarSi').onclick=()=>{cerrar();loadFile(files,{agregar:true})};
-  $('agregarNo').onclick=()=>{cerrar();clear();status('Nuevo proyecto.');loadFile(files)};
+  $('agregarNo').onclick=()=>{cerrar();loadFile(files)};
   $('agregarCancelar').onclick=()=>{cerrar();status('No se abrió ningún archivo.')}}
 let bvhTimer=0;function scheduleAcceleration(){clearTimeout(bvhTimer);bvhTimer=setTimeout(()=>loadRaycastAcceleration().then(async ok=>{if(!ok||!modelLoaded)return;
   // Preparar la búsqueda rápida de una pieza grande tarda: se muestra el reloj de arena mientras tanto.
@@ -817,7 +831,19 @@ function renombrar(m,span){
 }
 // ---------- Color de impresión de una pieza ----------
 const COLORES_IMPRESION=[['Blanco','#ffffff'],['Negro','#1d1d1f'],['Gris','#8c8f94'],['Rojo','#d7263d'],['Naranja','#f28c28'],['Amarillo','#f5d547'],['Verde','#3bb273'],['Azul','#2e6fd9'],['Celeste','#58b7f6'],['Morado','#7b4fc9'],['Rosa','#f27bb0'],['Marrón','#8b5a2b'],['Piel','#f2c6a0'],['Dorado','#c9a227']];
-function colorPieza(m){const mats=Array.isArray(m.material)?m.material:[m.material];const n=new Set(mats.filter(Boolean).map(x=>'#'+x.color?.getHexString?.()));return n.size===1?nombreColor([...n][0]):'varios_colores'}
+// Color real de la pieza: el que cubre casi toda su superficie (90 %), sin contar las caras que dejó un corte.
+function hexPieza(m){
+  const mats=Array.isArray(m.material)?m.material:[m.material];let usados=mats;
+  if(mats.length>1){
+    const g=m.geometry,P=g.attributes.position,ix=g.index,cara=faceMaterials(g),area=mats.map(()=>0),v=[0,1,2].map(()=>new THREE.Vector3());
+    for(let f=0;f<cara.length;f++){for(let k=0;k<3;k++)v[k].fromBufferAttribute(P,ix?ix.getX(3*f+k):3*f+k);area[cara[f]]=(area[cara[f]]||0)+v[1].sub(v[0]).cross(v[2].sub(v[0])).length()}
+    usados=mats.filter((x,i)=>area[i]>0);const piel=usados.filter(x=>!x?.userData?.bisturiTapa);if(piel.length)usados=piel;
+    const suma=new Map();let total=0;for(const x of usados){const a=area[mats.indexOf(x)],h=x?.color?.getHexString?.();suma.set(h,(suma.get(h)||0)+a);total+=a}
+    for(const [h,a] of suma)if(a>=.9*total)usados=usados.filter(x=>x?.color?.getHexString?.()===h);
+  }
+  usados=usados.filter(Boolean);if(!usados.length||usados.some(x=>x.map||x.vertexColors))return null;
+  const n=new Set(usados.map(x=>'#'+x.color?.getHexString?.()));return n.size===1?[...n][0]:null}
+function colorPieza(m){const h=hexPieza(m);return h?nombreColor(h):'varios_colores'}
 function nombreColor(hex){hex=hex.toLowerCase();const c=COLORES_IMPRESION.find(x=>x[1]===hex);return c?c[0]:hex.replace('#','')}
 // Pinta la pieza entera de un color (un solo material). La geometría nueva comparte los datos con la
 // anterior; «Deshacer» devuelve geometría y material.
@@ -1149,6 +1175,30 @@ async function aplicarSoporteYa(){
  soporte.puestos++;const n=soporte.puestos,d=soporte.d,Lg=soporte.L;soporte.hit=null;barraSoporte(true);updateList();updateStats();dirty=true;
  status(`Soporte de Ø${d} × ${Lg} mm agregado a «${m.name}»${fusion?'':' (como cuerpo metido en la pieza; el laminador lo une al imprimir)'}. Tiene una muesca junto a la pieza para quitarlo después. Toca otro punto para agregar otro, o «Terminar». «Deshacer» lo quita.`);
 }
+// ---------- Todas las piezas en un ZIP ----------
+// Un STL por pieza visible. Si hay piezas de varios colores, cada color va en su carpeta (una impresora de
+// un solo color las imprime por tandas).
+async function exportarZip(){
+  const lista=meshes.filter(m=>m.visible),ocultas=meshes.length-lista.length;if(!lista.length)return status('No hay piezas visibles para exportar.');
+  const limpio=t=>String(t).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\w-]+/g,'_').replace(/^_+|_+$/g,'')||'pieza';
+  const rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)),cerca=h=>{const a=rgb(h);let n='',d=Infinity;for(const [nom,x] of COLORES_IMPRESION){const b=rgb(x),q=(a[0]-b[0])**2+(a[1]-b[1])**2+(a[2]-b[2])**2;if(q<d){d=q;n=nom}}return n};
+  const carpetas=new Map(),usados=new Map(),carpeta=h=>{const k=h||'varios';if(!carpetas.has(k)){const n=h?limpio(cerca(h)):'Varios_colores',v=(usados.get(n)||0)+1;usados.set(n,v);carpetas.set(k,v>1?n+'_'+v:n)}return carpetas.get(k)};
+  let archivo,malas=[],defectos=[],archivos=[];avisoExport='';espera(true,'Preparando el ZIP…');
+  try{
+    const exporter=new STLExporter();
+    for(const [i,m] of lista.entries()){
+      mostrarEspera(`Preparando el ZIP… ${i+1} de ${lista.length}`);await pintarEspera();
+      try{m.updateWorldMatrix(true,false);const d=exporter.parse(m,{binary:true});validateExportedSTL(d,m);if(avisoExport){defectos.push(m.name);avisoExport=''}const s=convertSTLToSlicerZUp(d);
+        archivos.push({dir:carpeta(hexPieza(m)),base:`${String(i+1).padStart(2,'0')}_${limpio(m.name)}.stl`,datos:s instanceof Uint8Array?s:new Uint8Array(s.buffer||s)})}
+      catch(e){console.error(e);malas.push(m.name)}
+    }
+    if(!archivos.length)throw Error('ninguna pieza se pudo convertir a STL.');
+    mostrarEspera('Comprimiendo…');await pintarEspera();
+    const z=await zipComprimido(archivos.map(a=>({nombre:carpetas.size>1?a.dir+'/'+a.base:a.base,datos:a.datos})));archivo=new Blob([z],{type:'application/zip'});
+  }finally{espera(false)}
+  if(!await download(archivo,limpio($('projectName')?.value||lista[0].name||'modelo')+'_piezas.zip','application/zip'))return;
+  status(`ZIP con ${archivos.length} pieza${archivos.length===1?'':'s'} en STL${carpetas.size>1?`, en ${carpetas.size} carpetas por color`:''}.`+(defectos.length?` Atención: ${defectos.join(', ')} tiene${defectos.length===1?'':'n'} algún defecto en la malla; revísala${defectos.length===1?'':'s'} en el laminador.`:'')+(malas.length?` No se incluyó: ${malas.join(', ')} (revisa su malla).`:'')+(ocultas?` No se incluyeron ${ocultas} oculta${ocultas===1?'':'s'}.`:''));
+}
 // ---------- 3MF con colores ----------
 // Un objeto por pieza visible, en su posición, con Z hacia arriba (como el STL). Cada triángulo lleva
 // el color de su material (grupo de color «m:colorgroup»), que Bambu Studio y otros laminadores leen.
@@ -1310,7 +1360,7 @@ function download(data,name,mime){return guardarArchivos([{blob:aBlob(data,mime)
 const SIMP_DESDE=Infinity,SIMP_TOLERANCIA=.0005,SIMP_MINIMO=80000;
 let trabajadorSimp=null,simpId=0;
 function simplificarGeometria(geo,objetivo,alAvanzar){
- trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261219a',import.meta.url),{type:'module'});
+ trabajadorSimp??=new Worker(new URL('./separacion-inteligente.js?v=20261229c',import.meta.url),{type:'module'});
  const id=++simpId,pos=geo.attributes.position,col=geo.attributes.color;
  const P=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){P[3*i]=pos.getX(i);P[3*i+1]=pos.getY(i);P[3*i+2]=pos.getZ(i)}
  let C=null;if(col){C=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){C[3*i]=col.getX(i);C[3*i+1]=col.getY(i);C[3*i+2]=col.getZ(i)}}
@@ -1391,13 +1441,15 @@ async function loadFile(files,{original=false,agregar=false}={}){if(!files?.leng
   else if(ext==='fbx'){object=new FBXLoader().parse(buf,'')}
   else if(ext==='3mf'){object=new ThreeMFLoader().parse(buf);object.rotateX(-Math.PI/2)}// STL y 3MF traen Z hacia arriba (como Bambu): se ponen de pie
   else throw Error('Formato no admitido');
+  // Antes de tocar el proyecto abierto se comprueba que el archivo trae algo que mostrar.
+  {let n=0;object.traverse(c=>{if(c.isMesh)n+=c.geometry?.attributes?.position?.count||0});if(n<3)throw Error('el archivo no contiene ninguna malla')}
   if(!original)simp=await simplificarAuto(object);
   // Tamaño deseado: se pregunta al subir (al reabrir el original sin optimizar se repite la misma escala).
   {const k=original&&escalaUltima?escalaUltima:await preguntarTamano(object,file.name.replace(/\.[^.]+$/,''));escalaUltima=k;if(k!==1){object.scale.multiplyScalar(k);object.updateMatrixWorld(true)}}
   const marcaUndo=undo.length;prepare(object,file.name.replace(/\.[^.]+$/,''),agregar);
   if(simp)avisoSimplificado(simp,files,agregar?()=>{if(undo.length>marcaUndo){redo=[];restore(undo.pop())}loadFile(files,{original:true,agregar:true})}:null);
   if(ext==='obj'&&bundle.mtl)status(`${meshes.length} malla(s) cargadas con materiales OBJ locales.${missingTextures?.size?' Faltan texturas: '+[...missingTextures].join(', ')+'.':''} Revisa el diagnóstico antes de cortar.`);
-}catch(e){cleanup();console.error(e);status('No se pudo abrir el modelo: '+e.message)}}
+}catch(e){cleanup();console.error(e);status('No se pudo abrir el modelo: '+(e instanceof RangeError||e instanceof SyntaxError?'el archivo está dañado o incompleto':e.message)+(modelLoaded?'. Tu proyecto sigue como estaba.':''))}}
 $('openBtn').onclick=()=>$('file').click();$('file').onchange=e=>{const f=[...(e.target.files||[])];e.target.value='';if(!f.length)return;if(modelLoaded)preguntarAgregar(f);else loadFile(f)};
 $('demoBtn').onclick=()=>{const g=new THREE.Group();[['Cabeza',new THREE.SphereGeometry(22,24,16),0xf2b58c,[0,65,0]],['Torso',new THREE.BoxGeometry(40,55,24),0x348ae3,[0,15,0]],['Piernas',new THREE.BoxGeometry(35,44,22),0x525188,[0,-35,0]]].forEach(([name,geo,color,p])=>{const m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color}));m.name=name;m.position.set(...p);g.add(m)});prepare(g,'Figura de demostración');status('Modelo de ejemplo cargado: tres objetos geométricos independientes.')};
 
@@ -2770,8 +2822,14 @@ function ventana({titulo,texto,botones}){
   v.append(h,p,fila);fondo.append(v);(document.fullscreenElement||document.body).append(fondo);fila.querySelector('button')?.focus();
   return fondo;
 }
-// Teléfonos y tablets: poca memoria; las tareas pesadas pueden cerrar la página. (Reparar ya no rellena con cubitos en ningún equipo.)
-function equipoLigero(){const n=navigator,ua=n.userAgent||'';return /Android|iPhone|iPad|iPod|Mobile/i.test(ua)||(/Macintosh/.test(ua)&&n.maxTouchPoints>1)||(Number(n.deviceMemory)>0&&Number(n.deviceMemory)<=4)}
+// La reparación no puede cambiar la forma: el tamaño debe ser el mismo y no se puede rehacer más que una parte mínima.
+// (No se compara con el volumen de la pieza rota: si le falta la base, ese volumen no vale como referencia.)
+function cambiaForma(antes,r){
+  if(!antes.boundingBox)antes.computeBoundingBox();const a=antes.boundingBox,b=r.geometry.boundingBox,d=a.min.distanceTo(a.max)||1,I=r.informe;
+  if(Math.max(a.min.distanceTo(b.min),a.max.distanceTo(b.max))>d*.01)return 'cambiaba su tamaño';
+  if(I.rehechas+I.migas>Math.max(200,I.triangulosAntes*.05))return 'tenía que rehacer demasiada superficie';
+  return '';
+}
 function revisarPiezas(lista,origen){
   if(enVistaPrevia)return false;
   const malas=[];
@@ -2779,32 +2837,33 @@ function revisarPiezas(lista,origen){
   if(!malas.length)return false;
   const textoDe=({m,q})=>`${m.name}: ${q.boundary} borde(s) abierto(s), ${q.nonManifold} arista(s) compartida(s) por más de dos caras, ${q.winding} cara(s) con orientación invertida.`;
   ventana({titulo:origen==='corte'?'El corte dejó errores en la malla':'Se encontraron errores en la malla',
-    texto:[...malas.map(textoDe),equipoLigero()?'En este equipo es mejor tocar «Ahora no»: la pieza se puede usar igual y el laminador suele corregir estos errores. Si reparas aquí, se hará la reparación ligera (puede tardar).':'Puedes repararlos ahora. Si no, la pieza se puede usar igual y el laminador suele corregirlos.'],
+    texto:[...malas.map(textoDe),'Puedes repararlos ahora. Si no, la pieza se puede usar igual y el laminador suele corregirlos.'],
     botones:[
       {texto:'Reparar malla',accion:async(btn,{fondo,p,fila})=>{
-        fila.querySelectorAll('button').forEach(b=>b.disabled=true);
+        // La reparación corre en un trabajador: la pantalla sigue viva y «Cancelar» la corta en el acto.
+        const parar={};let cancelada=false;const alto=document.createElement('button');alto.type='button';alto.className='secondary';alto.textContent='Cancelar';alto.onclick=()=>{cancelada=true;alto.disabled=true;parar.fn?.()};
+        fila.replaceChildren(alto);alto.focus();
         let guardado=false;const lineas=[];espera(true,'Reparando la malla…');await pintarEspera();
         try{
-        // Una pieza cada vez; sin rellenar con cubitos (gastan mucha memoria y pueden deformar la pieza).
         for(const it of malas){
+          if(cancelada)break;
           if(!meshes.includes(it.m))continue;
-          await new Promise(r=>setTimeout(r,30));
+          const origen=it.m.geometry;
           try{
-            const volAntes=volumenTris(trisDe(it.m));
-            const r=await repararMalla(THREE,it.m.geometry,{rellenar:false,progreso:t=>{p.textContent=`${it.m.name}: ${t}`}});
-            const despues=analyzeMeshGeometry(r.geometry,{tolerance:1e-6,maxTriangles:4000000,degenerateEdges:true}),nd=despues.boundary+despues.nonManifold+despues.winding;
-            // La reparación no puede cambiar la forma: si el volumen cambia más de un 5 %, se descarta.
-            const volDespues=volumenTris(trisDe({geometry:r.geometry})),cambio=volAntes>0?Math.abs(volDespues-volAntes)/volAntes:0;
-            if(cambio>.05){r.geometry.dispose();lineas.push(`${it.m.name}: no se reparó, porque la reparación cambiaba su volumen un ${Math.round(cambio*100)} %. La pieza queda como estaba.`);continue}
-            if(nd<it.n){if(!guardado){save();guardado=true}it.m.geometry=r.geometry;surfaceSelections.delete(it.m.uuid);lineas.push(`${it.m.name}: ${it.n} problema(s) → ${nd}.`+(r.informe.relleno?.rellenadas?` Se rellenaron por dentro ${r.informe.relleno.rellenadas} parte(s) (cubito de ${+r.informe.relleno.h.toPrecision(2)} mm).`:'')+(despues.nonManifold?` Quedan ${despues.nonManifold} arista(s) compartida(s); el laminador suele resolverlas.`:''))}
+            const r=await repararGeometria(THREE,origen,{cancelar:parar,progreso:t=>{p.textContent=`${it.m.name}: ${t}`}}),despues=r.despues,nd=despues.boundary+despues.nonManifold+despues.winding;
+            if(!meshes.includes(it.m)||it.m.geometry!==origen){r.geometry.dispose();continue}
+            const raro=cambiaForma(origen,r);
+            if(raro){r.geometry.dispose();lineas.push(`${it.m.name}: no se reparó, porque la reparación ${raro}. La pieza queda como estaba.`);continue}
+            if(nd<it.n){if(!guardado){save();guardado=true}it.m.geometry=r.geometry;if(despues.level!=='unknown')analisisCache.set(r.geometry,{q:despues,n:nd});surfaceSelections.delete(it.m.uuid);lineas.push(`${it.m.name}: ${it.n} problema(s) → ${nd}.`+(despues.nonManifold?` Quedan ${despues.nonManifold} arista(s) compartida(s); el laminador suele resolverlas.`:''))}
             else{r.geometry.dispose();lineas.push(`${it.m.name}: no se pudo mejorar (${it.n} problema(s)).`)}
-          }catch(e){console.error(e);lineas.push(`${it.m.name}: no se pudo reparar (${e.message}).`)}
+          }catch(e){if(e.cancelada){cancelada=true;break}console.error(e);lineas.push(`${it.m.name}: no se pudo reparar (${e.message}).`)}
         }
         }finally{espera(false)}
+        if(cancelada)lineas.push(guardado?'Reparación cancelada. Las demás piezas quedan como estaban.':'Reparación cancelada. Nada ha cambiado.');
         if(guardado){clearSurfaceOverlays();scheduleAcceleration?.();updateStats();dirty=true}
         p.replaceChildren(...lineas.map(t=>{const l=document.createElement('p');l.textContent=t;return l}));
         fila.replaceChildren();const ok=document.createElement('button');ok.type='button';ok.textContent='Cerrar';ok.onclick=()=>fondo.remove();fila.append(ok);ok.focus();
-        status(guardado?'Malla reparada. «Deshacer» la devuelve a como estaba.':'No se pudo mejorar la malla.');
+        status(guardado?'Malla reparada. «Deshacer» la devuelve a como estaba.':cancelada?'Reparación cancelada.':'No se pudo mejorar la malla.');
       }},
       {texto:'Ahora no',secundario:true,accion:(btn,{fondo})=>fondo.remove()}
     ]});
@@ -2836,33 +2895,32 @@ function cancelRepairPreview(){
 }
 // Reparación automática: une vértices, quita triángulos degenerados y repetidos, cose grietas,
 // orienta las caras y cierra agujeros. Sin pieza seleccionada, prepara todas las piezas visibles.
-let repairBusy=false;
+let repairBusy=false;const repairStop={};
 async function previewRepair(){
   if(repairBusy)return;
   cancelRepairPreview();const panel=$('repairResults');
   const lista=selected&&meshes.includes(selected)?[selected]:meshes.filter(m=>m.visible);
   if(!lista.length){panel.textContent='Abre un modelo primero.';return}
   repairBusy=true;$('repairPreviewBtn').disabled=true;
-  const propuestas=[],lineas=[];
+  const propuestas=[],lineas=[];repairStop.fn=null;
   try{
     for(const [i,m] of lista.entries()){
-      const antes=analyzeMeshGeometry(m.geometry,{tolerance:1e-6,maxTriangles:4000000,degenerateEdges:true});
+      const antes=problemasDe(m)?.q||{level:'unknown'},origen=m.geometry;
       if(antes.level!=='unknown'&&!antes.boundary&&!antes.nonManifold&&!antes.winding&&!antes.degenerate&&!antes.invalid){lineas.push(`${m.name}: ya estaba bien.`);continue}
       const prefijo=lista.length>1?`Pieza ${i+1} de ${lista.length}: `:'';
-      const r=await repararMalla(THREE,m.geometry,{rellenar:false,progreso:t=>{panel.textContent=prefijo+t;status('Reparando: '+t)}});
-      const despues=analyzeMeshGeometry(r.geometry,{tolerance:1e-6,maxTriangles:4000000,degenerateEdges:true});
+      const r=await repararGeometria(THREE,origen,{cancelar:repairStop,progreso:t=>{panel.textContent=prefijo+t;status('Reparando: '+t)}}),despues=r.despues;
+      const raro=cambiaForma(origen,r);if(raro){r.geometry.dispose();lineas.push(`${m.name}: no se reparó, porque la reparación ${raro}.`);continue}
       const fallos=q=>q.level==='unknown'?null:q.boundary+q.nonManifold+q.winding;
       const fa=fallos(antes),fd=fallos(despues);
       if(fa===0&&!r.informe.repetidos&&!r.informe.degenerados){r.geometry.dispose();lineas.push(`${m.name}: ya estaba bien.`);continue}
-      propuestas.push({mesh:m,source:m.geometry,geometry:r.geometry});
+      propuestas.push({mesh:m,source:origen,geometry:r.geometry});
       const I=r.informe,partes=[];
       if(I.agujeros)partes.push(`${I.agujeros} agujero(s) cerrado(s)`);
       if(I.grietas)partes.push(`${I.grietas} grieta(s) cosida(s)`);
       if(I.repetidos)partes.push(`${I.repetidos} triángulo(s) repetido(s) quitado(s)`);
       if(I.degenerados)partes.push(`${I.degenerados} triángulo(s) degenerado(s) quitado(s)`);
-      if(I.relleno?.rellenadas)partes.push(`${I.relleno.rellenadas} parte(s) rellenada(s) por dentro (cubito de ${+I.relleno.h.toPrecision(2)} mm)`);
       if(antes.winding&&!despues.winding)partes.push('caras orientadas hacia fuera');
-      lineas.push(`${m.name}: ${partes.join(', ')||'limpieza de la malla'}. Problemas: ${fa??'?'} → ${fd??'?'}.`+(I.sinCerrar?` ${I.sinCerrar} parte(s) con aristas compartidas por más de dos caras no se pudieron cerrar.`:''));
+      lineas.push(`${m.name}: ${partes.join(', ')||'limpieza de la malla'}. Problemas: ${fa??'?'} → ${fd??'?'}.`+(I.sinCerrar?` ${I.sinCerrar} parte(s) no se pudieron cerrar.`:''));
       if(r.bordes.length){const o=new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(r.bordes,3)),new THREE.LineBasicMaterial({color:0xffd76b,depthTest:false}));o.renderOrder=40;m.add(o);(repairOutline||(repairOutline=[])).push(o);}
     }
     if(!propuestas.length){panel.textContent=lineas.join(' ')+' No hace falta reparar nada.';status('Las piezas no necesitan reparación.');return}
@@ -2870,11 +2928,11 @@ async function previewRepair(){
     panel.textContent=lineas.join(' ')+' En amarillo, los bordes abiertos que tenía. Pulsa «Aplicar reparación» para guardarla.';
     $('repairApplyBtn').disabled=false;
     status('Reparación lista para aplicar. La pieza aún no ha cambiado.');
-  }catch(err){console.error(err);panel.textContent='No se pudo reparar: '+err.message;status('Reparación cancelada: '+err.message)}
-  finally{repairBusy=false;$('repairPreviewBtn').disabled=false;}
+  }catch(err){for(const it of propuestas)it.geometry.dispose();cancelRepairPreview();if(err.cancelada){panel.textContent='Reparación cancelada. Nada ha cambiado.';status('Reparación cancelada.')}else{console.error(err);panel.textContent='No se pudo reparar: '+err.message;status('No se pudo reparar: '+err.message)}}
+  finally{repairBusy=false;repairStop.fn=null;$('repairPreviewBtn').disabled=false;}
 }
 $('repairPreviewBtn').onclick=previewRepair;
-$('repairCancelBtn').onclick=()=>{cancelRepairPreview();$('repairResults').textContent='Vista previa cancelada.'};
+$('repairCancelBtn').onclick=()=>{if(repairBusy){repairStop.fn?.();return}cancelRepairPreview();$('repairResults').textContent='Vista previa cancelada.'};
 $('repairApplyBtn').onclick=()=>{
   if(!pendingRepair?.items?.length)return;
   if(pendingRepair.items.some(it=>it.mesh.geometry!==it.source||!meshes.includes(it.mesh)))return status('La pieza cambió: vuelve a pulsar «Reparar malla».');
@@ -2888,6 +2946,7 @@ $('repairApplyBtn').onclick=()=>{
 };
 
 $('export3mf').onclick=()=>exportar3MFColores().catch(e=>{console.error(e);status('No se pudo exportar el 3MF: '+e.message)});
+$('exportZip').onclick=()=>exportarZip().catch(e=>{console.error(e);status('No se pudo preparar el ZIP: '+e.message)});
 $('exportBtn').onclick=()=>{if(!selected)return status('Selecciona primero una malla.');try{const exporter=new STLExporter();selected.updateMatrixWorld(true);const data=exporter.parse(selected,{binary:true});validateExportedSTL(data,selected);download(convertSTLToSlicerZUp(data),(selected.name+'_'+colorPieza(selected)).replace(/[^\w-]/g,'_')+'.stl','model/stl');status('STL de la malla seleccionada descargado. Verifica la malla en tu laminador.')}catch(e){status('Error al exportar: '+e.message)}};
 $('reportBtn').onclick=()=>{
   if(!modelLoaded)return status('No hay modelo.');
@@ -2963,7 +3022,7 @@ function validateExportedSTL(data,object){
     const reason=topo.unverified?'supera el límite de comprobación topológica':
       `presenta ${topo.boundary} aristas abiertas, ${topo.nonManifold} no manifold, ${topo.winding} orientaciones inconsistentes y ${topo.degenerate} triángulos degenerados`;
     // No se bloquea la descarga: el laminador corrige estos defectos casi siempre. Se avisa.
-    if(!topo.unverified)avisoExport=`Atención: «${object.name||'la pieza'}» tiene ${topo.boundary} arista(s) abierta(s), ${topo.nonManifold} no manifold y ${topo.winding} con orientación invertida. Puedes repararla con «Reparar malla» en la ventana que aparece, o revisarla en el laminador.`;setTimeout(()=>revisarPiezas(meshes.filter(m=>m.visible),'importar'),0);
+    if(!topo.unverified&&topo.boundary+topo.nonManifold+topo.winding)avisoExport=`Atención: «${object.name||'la pieza'}» tiene ${topo.boundary} arista(s) abierta(s), ${topo.nonManifold} no manifold y ${topo.winding} con orientación invertida. Puedes repararla con «Reparar malla» en la ventana que aparece, o revisarla en el laminador.`;setTimeout(()=>revisarPiezas(meshes.filter(m=>m.visible),'importar'),0);
   }
   return {...details,topology:topo};
 }
@@ -3445,6 +3504,7 @@ function setView(dir){
 }
 // Eliminar la pieza seleccionada (menú ⋮ o tecla Supr). Sin pregunta: se recupera con Deshacer.
 function eliminarPieza(m=selected){
+ if(trabajoEnCurso())return avisoOcupado();
  if(!m||!meshes.includes(m)){status('Selecciona primero la pieza que quieres eliminar.');return}
  if(tool==='Corte'||vistaActiva){status('No se pudo eliminar: cierra primero la herramienta de corte o la vista previa.');return}
  save();(transform.detach(),gizmoTarget=null);clearSurfaceOverlays();clearSurfacePreview?.();
@@ -4064,7 +4124,9 @@ async function abrirVista(){
     const v=vistaHerr;
     status('Calculando la vista previa del corte…');await new Promise(r=>requestAnimationFrame(()=>setTimeout(r,20)));
     if(vistaHerr!==v)return false;
-    if(await v.iniciar()){
+    const r=await v.iniciar();
+    if(r===null||vistaHerr!==v&&!r){if(/^Calculando la vista previa/.test($('status').textContent))status('');return false}// se canceló: nada que avisar
+    if(r){
       if(vistaHerr!==v){v.terminar(false);return false}
       vistaActiva=v;v.fijar(cantidadVista);avisarVista(true,cantidadVista);
       status(v.texto||'Vista previa del corte lista: toca «Demostración» y mueve el deslizador para ver las piezas separadas. «Hacer el corte» corta; Explosión cierra la vista.');return true}
@@ -4342,11 +4404,12 @@ async function cortarConCunaSep(malla,mask,col,Dpref,reintentar=null){
   TL('booleana local grupos='+grupos.length+' cand='+nCand);
   return {piezas:[{lado:'seleccion',malla:pieza.malla,color:pieza.color},...(resto.malla.tri.length?[{lado:'resto',malla:resto.malla,color:resto.color}]:[])],cuna:'booleana'};
 }
-const ctxIntel={cortarConCuna:cortarConCunaSep,THREE,scene,camera,renderer,orbit,TransformControls,status,espera:(on,t)=>espera(on,t),get modoVista(){return modoVista()},ocupadoSinVista:()=>bedMode||explode,registrarVista:v=>{if(vistaHerr===v)return;if(vistaActiva)cerrarVista(false);vistaHerr=v;avisarVista(false)},soltarVista:v=>{if(vistaHerr!==v)return;if(vistaActiva)cerrarVista(false);vistaHerr=null;avisarVista(false)},cerrarVista,abrirVista,rehacerVista,get enVista(){return !!vistaActiva},soupInFrame,faceColorKeys,faceMaterials,
+const ctxIntel={get topeDeshacer(){return undo.at(-1)},get topeRehacer(){return redo.at(-1)},figuraPequena,cortarConCuna:cortarConCunaSep,THREE,scene,camera,renderer,orbit,TransformControls,status,espera:(on,t)=>espera(on,t),get modoVista(){return modoVista()},ocupadoSinVista:()=>bedMode||explode,registrarVista:v=>{if(vistaHerr===v)return;if(vistaActiva)cerrarVista(false);vistaHerr=v;avisarVista(false)},soltarVista:v=>{if(vistaHerr!==v)return;if(vistaActiva)cerrarVista(false);vistaHerr=null;avisarVista(false)},cerrarVista,abrirVista,rehacerVista,get enVista(){return !!vistaActiva},soupInFrame,faceColorKeys,faceMaterials,
   get meshes(){return meshes},get selected(){return selected},seleccionar:m=>{selected=m;updateList()},busy:()=>bedMode||explode||xray,
   revisar:l=>revisarPiezas(l,'corte'),pintarPieza:(m,hex)=>pintarPiezaEntera(m,hex,{guardar:false,callado:true}),refrescarLista:()=>updateList(),
   onActivo:on=>{if(on){(transform.detach(),gizmoTarget=null);clearSurfaceOverlays()}setTimeout(sincronizarCorte,0)},
   aplicar(target,partes,nombre=i=>`Objeto ${i+1}`){
+    if(!meshes.includes(target)||!target.parent)throw Error('la pieza ya no está en el proyecto.');
     save();(transform.detach(),gizmoTarget=null);target.updateWorldMatrix(true,false);
     const inv=target.matrixWorld.clone().invert(),srcMats=Array.isArray(target.material)?target.material:[target.material];
     const nuevas=partes.map((p,i)=>{

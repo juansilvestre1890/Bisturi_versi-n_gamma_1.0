@@ -1,6 +1,7 @@
 // Interfaz «pantalla de inicio + mesa de trabajo».
 // No crea funciones nuevas de edición: mueve los controles originales (con sus ids y
 // manejadores intactos) a los paneles de cada botón y conecta los atajos de la mesa.
+import { tipoAviso } from './avisos.js?v=20261226a';
 const $ = id => document.getElementById(id);
 const almacen = $('almacen');
 const api = () => window.bisturi;
@@ -110,13 +111,16 @@ function abrir(clave, titulo) {
 }
 // Al terminar la acción principal de una ventana, la ventana se cierra sola.
 const CIERRAN_VENTANA = ['newBtn', 'demoBtn', 'demoMushroomBtn', 'demoSnowmanBtn', 'demoCactusBtn', 'demoRocketBtn', 'demoPebbleBtn', 'scaleBtn',
-  'exportPlacedBed', 'exportBed', 'exportBedsReport', 'exportBtn', 'reportBtn',
+  'exportZip', 'exportPlacedBed', 'exportBed', 'exportBedsReport', 'exportBtn', 'reportBtn',
   'pegApplyBtn', 'aQuitarEncastre',
   'showAllBedsPanel', 'viewBed3D', 'assignBed', 'autoLayout', 'applyPlace', 'centerBedView'];
+// Si la acción no se pudo hacer, la ventana se queda abierta con el aviso a la vista.
+let noSePudo = -1;
 function cierreAutomatico() {
   document.addEventListener('click', e => {
     const b = e.target.closest?.('button'); if (!b || !CIERRAN_VENTANA.includes(b.id) || !b.closest('#cajon')) return;
-    setTimeout(() => { if (!$('cajon').hidden) cerrar(); }, 0);
+    const t = performance.now();
+    setTimeout(() => { if (!$('cajon').hidden && noSePudo < t) cerrar(); }, 0);
   });
   // Abrir un modelo: se cierra cuando se elige el archivo.
   $('file')?.addEventListener('change', () => setTimeout(cerrar, 0));
@@ -339,9 +343,38 @@ function montar() {
   const barraVistas = document.querySelector('.vistas'), sitioVistas = document.createComment('vistas');
   const tarjetaPiezas = document.querySelector('.piezas-tarjeta'), sitioPiezas = document.createComment('piezas');
   barraVistas?.before(sitioVistas); tarjetaPiezas?.before(sitioPiezas);
+  // Ventana de piezas flotante (pantalla completa): se puede minimizar, mover (arrastrando el título) y
+  // cambiar de tamaño (asa de la esquina). La posición y el tamaño se recuerdan en este navegador.
+  if (tarjetaPiezas) {
+    const titulo = tarjetaPiezas.querySelector('.tarjeta-titulo');
+    const bMin = document.createElement('button'); bMin.type = 'button'; bMin.className = 'pz-min'; bMin.title = 'Minimizar'; bMin.setAttribute('aria-label', 'Minimizar la ventana de piezas'); bMin.textContent = '–';
+    const asa = document.createElement('div'); asa.className = 'pz-asa'; asa.title = 'Cambiar tamaño';
+    titulo?.append(bMin); tarjetaPiezas.append(asa);
+    const clave = 'bisturi.ventanaPiezas', leer = () => { try { return JSON.parse(localStorage.getItem(clave) || '{}'); } catch (_) { return {}; } };
+    const guardar = () => { try { const r = tarjetaPiezas.style; localStorage.setItem(clave, JSON.stringify({ left: r.left, top: r.top, width: r.width, height: r.height, min: tarjetaPiezas.classList.contains('minimizada') })); } catch (_) {} };
+    const flotando = () => tarjetaPiezas.parentElement === $('escenaVista');
+    const encajar = () => { // que no se salga de la vista
+      if (!flotando()) return; const v = $('escenaVista').getBoundingClientRect(), r = tarjetaPiezas.getBoundingClientRect();
+      const x = Math.min(Math.max(0, r.left - v.left), Math.max(0, v.width - r.width)), y = Math.min(Math.max(0, r.top - v.top), Math.max(0, v.height - 48));
+      Object.assign(tarjetaPiezas.style, { left: x + 'px', top: y + 'px', right: 'auto' });
+    };
+    tarjetaPiezas.aplicarGuardado = () => { const g = leer(); tarjetaPiezas.classList.toggle('minimizada', !!g.min); bMin.textContent = g.min ? '+' : '–'; if (g.left) Object.assign(tarjetaPiezas.style, { left: g.left, top: g.top, right: 'auto' }); if (g.width) tarjetaPiezas.style.width = g.width; if (g.height) tarjetaPiezas.style.height = g.height; requestAnimationFrame(encajar); };
+    tarjetaPiezas.quitarFlotante = () => { for (const k of ['left', 'top', 'right', 'width', 'height']) tarjetaPiezas.style[k] = ''; tarjetaPiezas.classList.remove('minimizada'); };
+    bMin.addEventListener('click', e => { e.stopPropagation(); const m = !tarjetaPiezas.classList.contains('minimizada'); tarjetaPiezas.classList.toggle('minimizada', m); bMin.textContent = m ? '+' : '–'; bMin.title = m ? 'Mostrar' : 'Minimizar'; guardar(); });
+    const arrastrar = (el, mover) => el.addEventListener('pointerdown', e => {
+      if (!flotando() || e.target === bMin) return; e.preventDefault(); e.stopPropagation(); el.setPointerCapture?.(e.pointerId);
+      const v = $('escenaVista').getBoundingClientRect(), r = tarjetaPiezas.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY;
+      const mv = ev => mover(ev.clientX - x0, ev.clientY - y0, r, v);
+      const fin = () => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', fin); el.removeEventListener('pointercancel', fin); encajar(); guardar(); };
+      el.addEventListener('pointermove', mv); el.addEventListener('pointerup', fin); el.addEventListener('pointercancel', fin);
+    });
+    if (titulo) { titulo.classList.add('pz-arrastre'); arrastrar(titulo, (dx, dy, r, v) => Object.assign(tarjetaPiezas.style, { left: (r.left - v.left + dx) + 'px', top: (r.top - v.top + dy) + 'px', right: 'auto' })); }
+    arrastrar(asa, (dx, dy, r) => Object.assign(tarjetaPiezas.style, { width: Math.max(180, r.width + dx) + 'px', height: Math.max(90, r.height + dy) + 'px', maxHeight: 'none' }));
+    window.addEventListener('resize', () => requestAnimationFrame(encajar));
+  }
   document.addEventListener('fullscreenchange', () => {
-    if (document.fullscreenElement === $('escenaVista')) { $('escenaVista').append(barraV); if (barraVistas) $('escenaVista').append(barraVistas); if (tarjetaPiezas) $('escenaVista').append(tarjetaPiezas); }
-    else { sitioBarra.after(barraV); if (barraVistas) sitioVistas.after(barraVistas); if (tarjetaPiezas) sitioPiezas.after(tarjetaPiezas); document.querySelectorAll('[data-cajon-rapido].activo').forEach(x => x.classList.remove('activo')); }
+    if (document.fullscreenElement === $('escenaVista')) { $('escenaVista').append(barraV); if (barraVistas) $('escenaVista').append(barraVistas); if (tarjetaPiezas) { $('escenaVista').append(tarjetaPiezas); tarjetaPiezas.aplicarGuardado?.(); } }
+    else { sitioBarra.after(barraV); if (barraVistas) sitioVistas.after(barraVistas); if (tarjetaPiezas) { sitioPiezas.after(tarjetaPiezas); tarjetaPiezas.quitarFlotante?.(); } document.querySelectorAll('[data-cajon-rapido].activo').forEach(x => x.classList.remove('activo')); }
     window.dispatchEvent(new Event('resize'));
   });
 
@@ -555,16 +588,18 @@ function montar() {
   avisoCerrar.type = 'button'; avisoCerrar.className = 'aviso-cerrar'; avisoCerrar.setAttribute('aria-label', 'Cerrar aviso'); avisoCerrar.textContent = '×';
   aviso.append(avisoTexto, avisoCerrar); $('escenaVista').append(aviso);
   let avisoT = 0; avisoCerrar.onclick = () => { aviso.hidden = true; };
-  // Solo se muestran los errores (algo que no se pudo hacer); los mensajes informativos no aparecen.
+  // Se muestran los errores (rojo), lo que falta para poder seguir (azul) y lo guardado (verde); los informativos no.
+  const mostrarAviso = (t, tipo) => { avisoTexto.textContent = t; aviso.classList.toggle('malo', tipo === 'malo'); aviso.classList.toggle('bien', tipo === 'bien'); aviso.hidden = false;
+    clearTimeout(avisoT); avisoT = setTimeout(() => { aviso.hidden = true; }, tipo === 'malo' ? 12000 : 7000); };
+  window.addEventListener('bisturi-aviso', e => mostrarAviso(e.detail.texto, e.detail.tipo || 'ojo'));
   new MutationObserver(() => {
     const t = $('status').textContent.trim();
     // Mientras se calcula la Demostración, la barra lo indica (puede tardar unos segundos).
     $('separador').classList.toggle('calculando', /^Calculando la vista previa/.test(t));
-    // También se avisa cuando la Demostración no puede mostrar nada (para que no parezca que no funciona).
-    const malo = /no se aplic|no se pudo|error|fall[óo]|no cabe|demasiado grande|rechazado|no se separaría|primero (dibuja|pon)|no atraviesa|se cruza/i.test(t);
-    if (!t || !malo) { aviso.hidden = true; return; }
-    avisoTexto.textContent = t; aviso.classList.toggle('malo', malo); aviso.hidden = false;
-    clearTimeout(avisoT); avisoT = setTimeout(() => { aviso.hidden = true; }, malo ? 12000 : 7000);
+    const tipo = tipoAviso(t);
+    if (!tipo) { aviso.hidden = true; return; }
+    if (tipo !== 'bien') noSePudo = performance.now();
+    mostrarAviso(t, tipo);
   }).observe($('status'), { childList: true, characterData: true, subtree: true });
 
   setInterval(actualizarDatos, 400);

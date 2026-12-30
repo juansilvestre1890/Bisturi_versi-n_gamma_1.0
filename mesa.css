@@ -169,6 +169,7 @@ body.con-mesa .mobile-dock,body.con-mesa .mobile-sheet-backdrop{display:none!imp
   .lista-piezas{max-height:none}
   .cajon{position:fixed;top:auto;left:0;right:0;bottom:0;width:auto;max-height:52dvh;border-radius:20px 20px 0 0;padding-bottom:env(safe-area-inset-bottom,0px)}
   body.cajon-abierto .escena{position:sticky;top:0;z-index:5}
+  body.cajon-abierto .escena-vista .aviso{bottom:auto;top:76px}
   .inicio-cabecera{flex-direction:column;text-align:center}
   .formatos{justify-content:center}
   .inicio-centro{grid-template-columns:1fr}
@@ -186,6 +187,7 @@ body.con-mesa .mobile-dock,body.con-mesa .mobile-sheet-backdrop{display:none!imp
 /* Aviso flotante con el resultado de la última operación */
 .aviso{position:absolute;z-index:7;left:50%;transform:translateX(-50%);bottom:14px;width:min(560px,calc(100% - 24px));display:flex;align-items:flex-start;gap:10px;padding:10px 12px 10px 14px;border-radius:14px;background:#0b2a55f2;border:1px solid #4aa8ff;color:#eaf4ff;font-weight:700;font-size:14px;line-height:1.35;box-shadow:0 12px 30px #000a}
 .aviso.malo{background:#4a1626f2;border-color:#ff7a8a}
+.aviso.bien{background:#0f4a2ef2;border-color:#4fd08a}
 .aviso span{flex:1;min-width:0;overflow-wrap:anywhere}
 .aviso-cerrar{flex:none;width:30px;height:30px;padding:0;border-radius:8px;background:#ffffff1a;border:1px solid #ffffff33;color:#fff;font-size:18px;line-height:1}
 /* Bisturí */
@@ -238,14 +240,37 @@ body.con-mesa .mobile-dock,body.con-mesa .mobile-sheet-backdrop{display:none!imp
 .piece-rename{flex:1;min-width:0;font:inherit;font-weight:800;padding:6px 8px;border-radius:8px;border:1px solid #6fe3ff;background:#071631;color:#eaf4ff}
 /* Separación inteligente: barra inferior sobre la vista */
 .si-barra{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:8;display:grid;grid-template-columns:minmax(0,1fr);gap:6px;width:min(760px,calc(100% - 24px));padding:8px 10px;border-radius:14px;background:#071631e6;border:1px solid #2f6db3;box-shadow:0 12px 32px #0009}
-.si-fila.si-arriba{flex-wrap:nowrap}
-.si-piezas{flex:1;min-width:0;display:flex;gap:6px;overflow-x:auto;scrollbar-width:thin;padding-bottom:2px}
+.si-herr{background:#12305e;border:1px solid #2f6db3;color:#eaf4ff}
+.si-herr[aria-expanded=true]{background:#1f5fb8;border-color:#8fd3ff}
+.si-en-uso{display:inline-flex;gap:6px}
+.si-en-uso:empty{display:none}
+.si-menu{position:absolute;left:0;bottom:calc(100% + 6px);z-index:9;width:min(420px,100%);display:grid;gap:8px;padding:10px;border-radius:14px;background:#0a1d3cfa;border:1px solid #2f6db3;box-shadow:0 14px 36px #000b;overflow:auto;overscroll-behavior:contain}
+.si-menu[hidden],.si-panel[hidden]{display:none}
+.si-menu-botones{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.si-menu-botones button{min-height:42px}
+.si-menu .si-tam{grid-column:1/-1}.si-menu .si-tam .si-modo{flex:1}.si-menu .si-tam input{flex:1;width:auto;min-width:0}
+.si-solo-completa{display:none}
+.escena-vista:fullscreen .si-solo-completa{display:grid}
+.si-panel{position:fixed;z-index:60;box-sizing:border-box;overflow:auto;overscroll-behavior:contain;padding:10px 14px 14px;border-radius:16px;background:#0a1d3cfa;border:1px solid #2b6ab8;box-shadow:0 18px 50px #000b;color:#eaf4ff}
+.si-panel-cab{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:4px;font-size:16px}
+.si-panel-cab button{margin:0;width:40px;height:40px;padding:0;border-radius:10px}
+.si-panel .si-ia button{margin:0;padding:9px 12px;border-radius:10px;font-weight:800;font-size:13px}
+.barra-acciones .solo-separacion{display:none}
+body.si-abierta .barra-acciones .solo-separacion{display:flex}
+.si-pal{white-space:pre;margin-right:-6px}
+.si-muchos .si-pal,.si-barra.si-sin-colores .si-piezas{display:none}
+@container vista (max-width:560px){.si-barra.si-usando .si-herr-txt{display:none}.si-barra.si-usando .si-herr::before{content:"☰"}.si-pal{display:none}.si-barra .si-arriba{gap:5px}.si-barra .si-arriba button{padding:8px 8px}.si-fin{gap:5px}.si-piezas{gap:5px}.si-barra .si-chip{padding:7px 7px;gap:5px}.si-menu-botones:not(.si-solo-completa){grid-template-columns:repeat(3,minmax(0,1fr))}.si-barra .si-menu-botones button{padding:7px 2px;font-size:12px}.si-menu .si-tam{grid-column:auto/span 2}}
+.si-piezas{min-width:0;display:flex;flex-wrap:wrap;gap:6px;max-height:min(160px,20dvh);overflow:hidden auto;overscroll-behavior:contain;scrollbar-width:thin;padding:2px}
 .si-fila{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .si-fin{display:flex;gap:6px;margin-left:auto}
 .si-barra button{margin:0;padding:7px 11px;border-radius:10px;font-weight:800;font-size:13px;white-space:nowrap}
 .si-chip{display:inline-flex;align-items:center;gap:6px;flex:none;background:#0d2a52;border:1px solid #2f6db3;color:#eaf4ff}
 .si-chip.activo,.si-barra button.activo{outline:2px solid #6fe3ff;outline-offset:1px;background:#16457e}
 .si-muestra{width:13px;height:13px;border-radius:4px;border:1px solid #fff8}
+.si-niveles .si-nivel{flex:1 1 90px;min-width:80px;max-width:240px;margin:0;height:auto}
+.si-niveles button{padding:6px 10px;font-size:13px;white-space:nowrap}
+.si-niveles .si-cuantas{font-weight:800;color:#cfe3ff;font-size:13px;min-width:74px}
+.si-niveles[hidden]{display:none}
 .si-tam{margin:0!important;display:inline-flex;align-items:center;gap:6px;font-weight:800;color:#cfe3ff;font-size:13px}
 .si-tam input{width:72px;margin:0;height:auto}
 .si-tam .si-modo{padding:6px 10px;font-size:13px;white-space:nowrap}
@@ -264,7 +289,7 @@ body.con-mesa .mobile-dock,body.con-mesa .mobile-sheet-backdrop{display:none!imp
 /* Vista previa del corte: el deslizador queda encima de la barra de la herramienta */
 .escena-vista:has(.cp-cortar:not([hidden])) .separador{bottom:76px}
 .escena-vista:has(.bisturi-barra.abajo:not([hidden])) .separador{bottom:112px}
-.escena-vista:has(.si-barra:not([hidden])) .separador{bottom:120px}
+.escena-vista:has(.si-barra:not([hidden])) .separador{bottom:var(--alto-si,120px)}
 .escena-vista:has(.separador:not([hidden])):has(.cp-cortar:not([hidden]),.bisturi-barra.abajo:not([hidden]),.si-barra:not([hidden])) .aviso{bottom:auto;top:76px}
 .sep-demo{justify-content:flex-start!important;display:inline-flex;align-items:center;gap:6px;margin:0;padding-left:10px;border-left:1px solid #2f6db3;font-weight:800;font-size:13px;white-space:nowrap;cursor:pointer}
 .sep-demo input{width:18px;height:18px;margin:0;accent-color:#41d2ff}
@@ -406,7 +431,7 @@ body.con-mesa .mobile-dock,body.con-mesa .mobile-sheet-backdrop{display:none!imp
 /* …y los paneles de las herramientas se centran en el espacio que queda a la derecha de la barra. */
 .escena-vista:fullscreen .separador{left:calc(50% + 30px);width:min(520px,calc(100% - 96px))}
 .escena-vista:fullscreen .bisturi-barra{left:calc(50% + 30px);max-width:calc(100% - 96px)}
-.escena-vista:fullscreen .si-barra{left:calc(50% + 30px);width:min(760px,calc(100% - 96px))}
+.escena-vista:fullscreen .si-barra{bottom:100px;left:calc(50% + 30px);width:min(760px,calc(100% - 96px))}
 .escena-vista:fullscreen .si-prof{left:72px}
 .cajon .eliminar-pieza,.eliminar-pieza{color:#ff9a9a;border-color:#ff7a7a66}
 .bisturi-barra.bisturi-edicion{left:12px;top:58px;transform:none;max-width:calc(100% - 150px);justify-content:flex-start}
@@ -439,7 +464,7 @@ body.con-mesa .mobile-dock,body.con-mesa .mobile-sheet-backdrop{display:none!imp
 @media (prefers-reduced-motion:reduce){.espera-reloj{animation-duration:4s}}
 body.demo-oculta #separador{display:none!important}
 .vistas .boton-demo{margin-left:auto}
-.si-menu-separar{display:flex;gap:6px;flex-wrap:wrap}
+.si-menu-separar{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .si-menu-separar[hidden]{display:none}
 .si-menu-separar button{padding:6px 12px}
 .si-barra .si-cortar.activo{background:#ff8a1f;color:#1b0e00;border-color:#ffb066}
@@ -474,9 +499,8 @@ body.demo-oculta #separador{display:none!important}
 .ventana-tam input{width:120px;margin:0;padding:10px 12px;font-size:18px;font-weight:800;border-radius:10px;border:1px solid #6fe3ff;background:#071631;color:#eaf4ff}
 .ventana-tam-info{min-height:1.3em;margin:4px 0 0;font-size:14px;color:#9fd8ff}
 /* v205: ajustes del corte en la barra de Separación inteligente */
-.si-ajustes{display:block;font-size:13px}
-.si-ajustes>summary{cursor:pointer;font-weight:800;padding:4px 2px;list-style:revert}
-.si-ajustes label{display:flex;align-items:center;gap:6px;margin:4px 0;font-weight:700}
+.si-ajustes{display:block;font-size:14px}
+.si-ajustes label{display:flex;align-items:center;gap:8px;margin:0;padding:7px 0;font-weight:700}
 .si-ajustes input[type=checkbox]{width:18px;height:18px;flex:none}
 .si-ajustes input[type=number]{width:70px}
 /* v206: en pantalla completa, la barra «Vista» abajo y la ventana de piezas a la derecha, flotando sobre la vista. */
@@ -484,3 +508,13 @@ body.demo-oculta #separador{display:none!important}
 .escena-vista:fullscreen>.piezas-tarjeta{position:absolute;z-index:8;right:12px;top:64px;width:min(300px,38%);max-height:calc(100% - 190px);overflow:auto}
 .escena-vista:fullscreen .separador{bottom:104px}
 .vistas #vEncuadrar .ico-img{margin:0 auto}
+/* v206b: ventana de piezas flotante en pantalla completa: minimizar, mover y cambiar de tamaño */
+.piezas-tarjeta .pz-min,.piezas-tarjeta .pz-asa{display:none}
+.escena-vista:fullscreen>.piezas-tarjeta{display:flex;flex-direction:column;min-width:180px;min-height:52px}
+.escena-vista:fullscreen>.piezas-tarjeta .lista-piezas{flex:1;min-height:0;overflow:auto}
+.escena-vista:fullscreen>.piezas-tarjeta .pz-arrastre{cursor:move;touch-action:none;user-select:none}
+.escena-vista:fullscreen>.piezas-tarjeta .pz-min{display:inline-flex;align-items:center;justify-content:center;margin-left:auto;width:34px;height:34px;border-radius:10px;font-size:22px;font-weight:900;line-height:1;background:#0c2246;border:1px solid #1f528f;color:#eaf4ff;flex:none}
+.escena-vista:fullscreen>.piezas-tarjeta .pz-asa{display:block;position:absolute;right:2px;bottom:2px;width:22px;height:22px;cursor:nwse-resize;touch-action:none;background:linear-gradient(135deg,transparent 50%,#4aa8ff 50%,#4aa8ff 60%,transparent 60%,transparent 72%,#4aa8ff 72%,#4aa8ff 82%,transparent 82%);border-bottom-right-radius:12px}
+.escena-vista:fullscreen>.piezas-tarjeta.minimizada{height:auto!important;min-height:0}
+.escena-vista:fullscreen>.piezas-tarjeta.minimizada>:not(.tarjeta-titulo){display:none!important}
+.escena-vista:fullscreen>.piezas-tarjeta.minimizada .tarjeta-titulo{margin:0}
